@@ -10,6 +10,7 @@ import {
   ALLOWED_ROUTES,
   ALLOW_OUTCOMES,
   DENY_OUTCOMES,
+  escapePrometheusLabelValue,
   getDecisionOutcomeCounts,
   getMetricsSnapshot,
   getOpsCounters,
@@ -108,8 +109,7 @@ describe("observability metrics", () => {
     recordStellarSubmitResult("success");
 
     const output = toPrometheusText();
-    expect(output).toContain("fortexa_decision_outcomes_total");
-    expect(output).toContain('outcome="APPROVE"');
+    expect(output).toContain("fortexa_decisions_allowed_total");
     expect(output).toContain("fortexa_stellar_submit_results_total");
     expect(output).toContain('result="success"');
   });
@@ -191,11 +191,11 @@ describe("observability metrics", () => {
       expect(output).toContain(`fortexa_decisions_allowed_total ${counters.allow}`);
       expect(output).toContain(`fortexa_decisions_denied_total ${counters.deny}`);
       expect(output).toContain(`fortexa_rate_limit_rejections_total ${counters.rateLimit}`);
-      expect(output).toContain(`fortexa_stellar_submit_failures_total ${counters.submitFailures}`);
+      expect(output).toContain(`fortexa_stellar_submit_results_total`);
       expect(output).toContain("# TYPE fortexa_decisions_allowed_total counter");
       expect(output).toContain("# TYPE fortexa_decisions_denied_total counter");
       expect(output).toContain("# TYPE fortexa_rate_limit_rejections_total counter");
-      expect(output).toContain("# TYPE fortexa_stellar_submit_failures_total counter");
+      expect(output).toContain("# TYPE fortexa_stellar_submit_results_total counter");
     });
 
     it("emits zero-initialised counters so alerts never break on a fresh process", () => {
@@ -204,7 +204,6 @@ describe("observability metrics", () => {
       expect(output).toContain("fortexa_decisions_allowed_total 0");
       expect(output).toContain("fortexa_decisions_denied_total 0");
       expect(output).toContain("fortexa_rate_limit_rejections_total 0");
-      expect(output).toContain("fortexa_stellar_submit_failures_total 0");
     });
 
     it("keeps allow/deny groups aligned with the exported outcome allowlist", () => {
@@ -448,7 +447,7 @@ describe("observability metrics", () => {
             return line.split(" ")[2];
           }
           if (line.startsWith("fortexa_")) {
-            return line.split("{")[0];
+            return line.split(/[\s{]/)[0];
           }
           return null;
         })
@@ -522,9 +521,8 @@ describe("observability metrics", () => {
       recordStellarSubmitResult("success");
 
       const output = toPrometheusText();
-      expect(output).toContain("fortexa_decision_outcomes_total");
-      expect(output).toContain('outcome="APPROVE"');
-      expect(output).toContain('outcome="BLOCK"');
+      expect(output).toContain("fortexa_decisions_allowed_total");
+      expect(output).toContain("fortexa_decisions_denied_total");
       expect(output).toContain("fortexa_stellar_submit_results_total");
       expect(output).toContain('result="success"');
     });

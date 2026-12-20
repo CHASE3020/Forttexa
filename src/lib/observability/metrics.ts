@@ -116,6 +116,9 @@ export const ALLOWED_METRIC_NAMES: ReadonlySet<string> = new Set<string>([
   "fortexa_request_errors_total",
   "fortexa_request_duration_ms_p95",
   "fortexa_decision_outcomes_total",
+  "fortexa_decisions_allowed_total",
+  "fortexa_decisions_denied_total",
+  "fortexa_rate_limit_rejections_total",
   "fortexa_stellar_submit_results_total",
 ]);
 

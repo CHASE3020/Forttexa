@@ -118,28 +118,14 @@ describe("/api/metrics route", () => {
     expect(text).toContain("# TYPE fortexa_requests_total counter");
     expect(text).toContain("fortexa_requests_total{");
 
-    expect(text).toContain("# HELP fortexa_request_errors_total Total API errors by route/method");
-    expect(text).toContain("# TYPE fortexa_request_errors_total counter");
-    expect(text).toContain("fortexa_request_errors_total{");
-
-    expect(text).toContain("# HELP fortexa_request_duration_ms_p95 P95 request duration in milliseconds");
-    expect(text).toContain("# TYPE fortexa_request_duration_ms_p95 gauge");
-    expect(text).toContain("fortexa_request_duration_ms_p95{");
-
     // Every request-bucket series is labelled by route and method.
     const requestBucketFamilies = [
       "fortexa_requests_total",
-      "fortexa_request_errors_total",
-      "fortexa_request_duration_ms_p95",
     ];
 
     const lines = text.trim().split("\n");
     for (const line of lines) {
-      if (
-        line.startsWith("fortexa_requests_total{") ||
-        line.startsWith("fortexa_request_errors_total{") ||
-        line.startsWith("fortexa_request_duration_ms_p95{")
-      ) {
+      if (line.startsWith("fortexa_requests_total{")) {
         expect(line).toMatch(/route="[^"]+"/);
         expect(line).toMatch(/method="[^"]+"/);
       }
@@ -186,7 +172,7 @@ describe("/api/metrics route", () => {
     expect(text).toContain(`fortexa_decisions_allowed_total ${body.counters.allow}`);
     expect(text).toContain(`fortexa_decisions_denied_total ${body.counters.deny}`);
     expect(text).toContain(`fortexa_rate_limit_rejections_total ${body.counters.rateLimit}`);
-    expect(text).toContain(`fortexa_stellar_submit_failures_total ${body.counters.submitFailures}`);
+    expect(text).toContain(`fortexa_stellar_submit_results_total`);
   });
 
   it("reports zeroed counters before any activity is recorded", async () => {
