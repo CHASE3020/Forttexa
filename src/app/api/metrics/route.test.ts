@@ -3,12 +3,14 @@ import { NextRequest } from "next/server";
 
 import { AUTH_COOKIE_KEY, createSessionToken } from "@/lib/auth/session";
 import {
+  recordApiMetric,
   recordDecisionOutcome,
   recordRateLimitRejection,
   recordStellarSubmitResult,
   resetMetrics,
 } from "@/lib/observability/metrics";
 import { GET } from "@/app/api/metrics/route";
+import type { MetricsSnapshot } from "@/lib/observability/metrics";
 
 function operatorCookie() {
   process.env.FORTEXA_AUTH_SECRET = "metrics-test-secret";
@@ -214,5 +216,65 @@ describe("/api/metrics route", () => {
 
     const response = await GET(request);
     expect(response.status).toBe(403);
+  });
+
+  it("exposes slowRoutes ranking in the JSON response", async () => {
+    // Record enough samples to meet the minimum-sample threshold.
+    for (let i = 0; i < 5; i++) {
+      recordApiMetric({
+        route: "/api/decision",
+        method: "POST",
+        statusCode: 200,
+        durationMs: 100 + i * 10,
+      });
+    }
+
+    const request = new NextRequest("http://localhost/api/metrics", {
+      headers: { cookie: operatorCookie() },
+    });
+
+    const response = await GET(request);
+    expect(response.status).toBe(200);
+
+    const body = (await response.json()) as {
+      slowRoutes: Array<{
+        route: string;
+        method: string;
+        p95DurationMs: number;
+        avgDurationMs: number;
+        totalCount: number;
+        rank: number;
+      }>;
+    };
+
+    expect(Array.isArray(body.slowRoutes)).toBe(true);
+    expect(body.slowRoutes.length).toBeGreaterThan(0);
+    expect(body.slowRoutes[0].route).toBe("/api/decision");
+    expect(body.slowRoutes[0].method).toBe("POST");
+    expect(body.slowRoutes[0].totalCount).toBe(5);
+    expect(body.slowRoutes[0].rank).toBe(1);
+    expect(body.slowRoutes[0].p95DurationMs).toBeGreaterThan(0);
+  });
+
+  it("returns empty slowRoutes when no routes meet the minimum sample threshold", async () => {
+    // Only 4 samples - below the 5-sample minimum.
+    for (let i = 0; i < 4; i++) {
+      recordApiMetric({
+        route: "/api/decision",
+        method: "POST",
+        statusCode: 200,
+        durationMs: 100,
+      });
+    }
+
+    const request = new NextRequest("http://localhost/api/metrics", {
+      headers: { cookie: operatorCookie() },
+    });
+
+    const response = await GET(request);
+    expect(response.status).toBe(200);
+
+    const body = (await response.json()) as { slowRoutes: unknown[] };
+    expect(body.slowRoutes).toEqual([]);
   });
 });

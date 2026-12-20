@@ -6,7 +6,14 @@ import { AlertTriangle, CheckCircle2, Clock3, Database, HelpCircle, Shield, Shie
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import type { MetricsSnapshot, OpsCounters } from "@/lib/observability/metrics";
+import {
+  getSlowRoutesRanking,
+  SLOW_ROUTE_MAX_RANK,
+  SLOW_ROUTE_MIN_SAMPLES,
+  type MetricsSnapshot,
+  type OpsCounters,
+  type SlowRouteEntry,
+} from "@/lib/observability/metrics";
 
 type BlocklistHealth = {
   configured: boolean;
@@ -283,6 +290,13 @@ export function OpsDashboard({ initialMetrics }: { initialMetrics?: MetricsRespo
       .slice(0, 5);
   }, [metrics]);
 
+  const slowRoutes = useMemo(() => {
+    if (!metrics) {
+      return [];
+    }
+    return getSlowRoutesRanking(metrics.routes ?? []);
+  }, [metrics]);
+
   // Allow/deny, rate-limit and submit-failure totals are read straight off the
   // metrics snapshot. They are never recomputed from the audit table.
   const counters = useMemo(() => readCounters(metrics), [metrics]);
@@ -532,6 +546,53 @@ export function OpsDashboard({ initialMetrics }: { initialMetrics?: MetricsRespo
                   <p>requests: {route.totalCount} · errors: {route.errorCount} · p95: {route.p95DurationMs.toFixed(1)} ms</p>
                 </div>
               ))
+            )}
+          </CardContent>
+        </Card>
+      </section>
+
+      {/* Slow routes ranking */}
+      <section className="grid gap-4">
+        <Card>
+          <CardHeader>
+            <CardTitle>Slow Routes</CardTitle>
+            <CardDescription>
+              Routes ranked by p95 duration (min {SLOW_ROUTE_MIN_SAMPLES} samples, top {SLOW_ROUTE_MAX_RANK})
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {slowRoutes.length === 0 ? (
+              <p className="text-xs text-[hsl(var(--muted-foreground))]">
+                No slow routes yet. A route needs at least {SLOW_ROUTE_MIN_SAMPLES} samples to qualify.
+              </p>
+            ) : (
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr className="text-[hsl(var(--muted-foreground))] border-b border-[hsl(var(--border))]">
+                    <th className="text-left pb-1">Rank</th>
+                    <th className="text-left pb-1">Route</th>
+                    <th className="text-left pb-1">Method</th>
+                    <th className="text-right pb-1">P95 (ms)</th>
+                    <th className="text-right pb-1">Avg (ms)</th>
+                    <th className="text-right pb-1">Samples</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {slowRoutes.map((entry) => (
+                    <tr
+                      key={`${entry.method}:${entry.route}`}
+                      className="border-b border-[hsl(var(--border))/50] last:border-0"
+                    >
+                      <td className="pb-1 font-mono font-semibold">{entry.rank}</td>
+                      <td className="pb-1 font-mono">{entry.route}</td>
+                      <td className="pb-1 font-mono">{entry.method}</td>
+                      <td className="pb-1 text-right font-mono">{entry.p95DurationMs.toFixed(1)}</td>
+                      <td className="pb-1 text-right font-mono">{entry.avgDurationMs.toFixed(1)}</td>
+                      <td className="pb-1 text-right font-mono">{entry.totalCount}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
           </CardContent>
         </Card>

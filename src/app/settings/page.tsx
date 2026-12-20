@@ -4,7 +4,10 @@ import { ActivityTimeline } from "@/components/activity-timeline";
 import { OpsDashboard } from "@/components/ops-dashboard";
 import { PolicyEditor } from "@/components/policy-editor";
 import { ScenariosCatalog } from "@/components/scenarios-catalog";
-import { evaluateScenarioCatalog } from "@/lib/scenarios/evaluate";
+import {
+  evaluateScenarioCatalog,
+  evaluateScenarioCatalogAgainstActivePolicy,
+} from "@/lib/scenarios/evaluate";
 import { TabNav, type TabItem } from "@/components/ui/tab-nav";
 import { WalletStatusCard } from "@/components/wallet-status-card";
 import { AUTH_COOKIE_KEY, verifySessionToken } from "@/lib/auth/session";
@@ -32,8 +35,23 @@ export default async function SettingsPage({
   const session = sessionToken ? verifySessionToken(sessionToken) : null;
   const userId = session?.userId;
   const entries = userId ? await listAuditEntries(userId) : [];
-  const scenarioEvaluations =
-    activeTab === "scenarios" ? await evaluateScenarioCatalog() : [];
+  let scenarioEvaluations: Awaited<
+    ReturnType<typeof evaluateScenarioCatalog>
+  > = [];
+  let scenarioComparison: Awaited<
+    ReturnType<typeof evaluateScenarioCatalogAgainstActivePolicy>
+  > | null = null;
+  let scenarioComparisonError: string | null = null;
+
+  if (activeTab === "scenarios") {
+    scenarioEvaluations = await evaluateScenarioCatalog();
+    try {
+      scenarioComparison = await evaluateScenarioCatalogAgainstActivePolicy();
+    } catch (error) {
+      scenarioComparisonError =
+        error instanceof Error ? error.message : "Comparison unavailable.";
+    }
+  }
 
   // Ops dashboard loader: read the in-process metrics snapshot directly so the
   // screen renders the same counters the `/api/metrics` scrape exports.
@@ -79,7 +97,24 @@ export default async function SettingsPage({
           </div>
         </div>
       ) : null}
-      {activeTab === "scenarios" ? <ScenariosCatalog /> : null}
+      {activeTab === "scenarios" ? (
+        <>
+          <ScenariosCatalog
+            evaluations={scenarioEvaluations}
+            comparison={scenarioComparison ?? undefined}
+          />
+          {scenarioComparisonError && (
+            <div
+              className="surface-elevated p-4 rounded-xl border border-red-500/40 bg-red-500/10"
+              id="scenario-comparison-error"
+            >
+              <p className="text-sm text-red-400">
+                Active-policy comparison unavailable:{scenarioComparisonError}. Showing demo evaluation only.
+              </p>
+            </div>
+          )}
+        </>
+      ) : null}
       {activeTab === "ops" && opsMetricsSnapshot ? (
         <OpsDashboard initialMetrics={opsMetricsSnapshot} />
       ) : null}

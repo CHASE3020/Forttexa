@@ -9,6 +9,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import type { PolicyConfig } from "@/lib/types/domain";
 import { exportPolicyDocument, parsePolicyImport, policyImportMatchesActive, type PolicyExport } from "@/lib/policy/import-export";
 import { generatePolicyDiff, groupDiffChanges } from "@/lib/validation/diff";
+import { hasSensitiveField } from "@/lib/settings/save-safety";
 
 interface PolicyImportExportProps {
   currentPolicy: PolicyConfig | null;
@@ -22,7 +23,46 @@ type ImportState =
   | { status: "idle" }
   | { status: "validating"; content: string }
   | { status: "error"; error: string }
-  | { status: "diff_preview"; document: PolicyExport; activePolicy: PolicyConfig };
+  | {
+      status: "diff_preview";
+      document: PolicyExport;
+      activePolicy: PolicyConfig;
+      activeVersion: number;
+      jsonContent?: string;
+      simulation?: SimulationPreview | null;
+      stale: boolean;
+    };
+
+interface SimulationPreview {
+  policyVersion: number;
+  report: {
+    cases: Array<{
+      id: string;
+      label: string;
+      source: string;
+      current: { decision: string; triggeredPolicies: Array<{ code: string }> };
+      proposed: { decision: string; triggeredPolicies: Array<{ code: string }> };
+      changed: boolean;
+    }>;
+    summary: {
+      total: number;
+      changed: number;
+      currentCounts: Record<string, number>;
+      proposedCounts: Record<string, number>;
+    };
+  };
+  changedByDecision: Array<{
+    from: string;
+    to: string;
+    cases: Array<{
+      id: string;
+      label: string;
+      source: string;
+      currentRuleCodes: string[];
+      proposedRuleCodes: string[];
+    }>;
+  }>;
+}
 
 export function PolicyImportExport({
   currentPolicy,
@@ -64,6 +104,74 @@ export function PolicyImportExport({
     } catch (error) {
       setImportState({ status: "error", error: error instanceof Error ? error.message : "Export failed." });
     }
+  }
+
+  /**
+   * Run a read-only simulation of the candidate policy against the active
+   * policy using the seeded scenarios, with audit sampling off.
+   */
+  async function runSimulationPreview(
+    document: PolicyExport,
+    activePolicy: PolicyConfig,
+    activeVersion: number,
+  ): Promise<SimulationPreview | null> {
+    try {
+      const response = await fetch("/api/policy/simulate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          policy: document.policy,
+          includeAudit: false,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorBody = await response.json().catch(() => ({}));
+        return null;
+      }
+
+      const payload = await response.json() as {
+        report: SimulationPreview["report"];
+        policyVersion?: number;
+      };
+
+      const changedByDecision = groupByDecisionChange(payload.report.cases);
+
+      return {
+        policyVersion: payload.policyVersion ?? activeVersion,
+        report: payload.report,
+        changedByDecision,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function groupByDecisionChange(cases: SimulationPreview["report"]["cases"]): SimulationPreview["changedByDecision"] {
+    const grouped = new Map<string, SimulationPreview["changedByDecision"][number]>();
+
+    for (const c of cases) {
+      if (!c.changed) continue;
+      const key = `${c.current.decision}→${c.proposed.decision}`;
+      let group = grouped.get(key);
+      if (!group) {
+        group = {
+          from: c.current.decision,
+          to: c.proposed.decision,
+          cases: [],
+        };
+        grouped.set(key, group);
+      }
+      group.cases.push({
+        id: c.id,
+        label: c.label,
+        source: c.source,
+        currentRuleCodes: c.current.triggeredPolicies.map((p) => p.code),
+        proposedRuleCodes: c.proposed.triggeredPolicies.map((p) => p.code),
+      });
+    }
+
+    return Array.from(grouped.values());
   }
 
   /**
@@ -109,10 +217,17 @@ export function PolicyImportExport({
           return;
         }
 
+        // Run the simulation preview with audit sampling off.
+        const simulation = await runSimulationPreview(result.document, active.policy, active.version);
+
         setImportState({
           status: "diff_preview",
           document: result.document,
           activePolicy: active.policy,
+          activeVersion: active.version,
+          jsonContent: JSON.stringify(result.document.policy, null, 2),
+          simulation,
+          stale: false,
         });
       } catch (err) {
         setImportState({
@@ -245,6 +360,7 @@ export function PolicyImportExport({
   if (importState.status === "diff_preview") {
     const diff = generatePolicyDiff(importState.activePolicy, importState.document.policy);
     const grouped = groupDiffChanges(diff);
+    const simulation = importState.simulation;
 
     return (
       <Card className="border-amber-500/40 bg-amber-500/5">
@@ -274,6 +390,67 @@ export function PolicyImportExport({
               </span>
             )}
           </div>
+
+          {/* Simulation preview */}
+          {simulation && (
+            <section className="border border-[hsl(var(--border))]/50 rounded-lg p-4 bg-[hsl(var(--muted))/0.3]">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] mb-3">
+                Payment decision preview (read-only)
+              </h3>
+              <p className="text-xs text-[hsl(var(--muted-foreground))] mb-3">
+                Evaluated {simulation.report.summary.total} seeded scenarios against the active policy
+                (v{simulation.policyVersion}) with audit sampling off.{" "}
+                <span className="font-semibold">{simulation.report.summary.changed}</span>
+                scenario(s) would change decision.
+              </p>
+
+              {simulation.changedByDecision.length === 0 ? (
+                <p className="text-xs text-[hsl(var(--muted-foreground))]">No payment decisions would change.</p>
+              ) : (
+                <div className="space-y-2">
+                  {simulation.changedByDecision.map((group) => (
+                    <div key={`${group.from}→${group.to}`} className="rounded border border-[hsl(var(--border))]/50 p-3">
+                      <div className="flex items-center gap-2 mb-1">
+                        <span className="text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase">
+                          {group.from.replace("_", " ")}
+                        </span>
+                        <span className="text-[hsl(var(--accent-foreground))] bg-[hsl(var(--accent))/15] px-2 py-0.5 rounded text-[hsl(var(--accent-foreground))] text-xs font-semibold">
+                          →
+                        </span>
+                        <span className="text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase">
+                          {group.to.replace("_", " ")}
+                        </span>
+                      </div>
+                      <ul className="space-y-1 text-xs">
+                        {group.cases.map((c) => (
+                          <li key={c.id} className="flex flex-col gap-1">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[hsl(var(--muted-foreground))]">{c.label}</span>
+                              <span className="text-[hsl(var(--muted-foreground))] opacity-70">({c.source})</span>
+                            </div>
+                            <div className="ml-2 flex flex-col gap-0.5">
+                              <div className="flex gap-2">
+                                <span className="text-[hsl(var(--muted-foreground))] text-[10px]">Current rules:</span>
+                                <span className="font-mono text-[10px] text-[hsl(var(--foreground))]">
+                                  {c.currentRuleCodes.join(", ") || "none"}
+                                </span>
+                              </div>
+                              <div className="flex gap-2">
+                                <span className="text-[hsl(var(--muted-foreground))] text-[10px]">Proposed rules:</span>
+                                <span className="font-mono text-[10px] text-[hsl(var(--foreground))]">
+                                  {c.proposedRuleCodes.join(", ") || "none"}
+                                </span>
+                              </div>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Grouped changes */}
           <div className="space-y-4">
