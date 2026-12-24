@@ -756,6 +756,48 @@ Optional overrides:
 - Tracking table: `fortexa_schema_migrations`
 - Manual run: `npm run db:migrate`
 
+#### Rehearsing migrations before a release
+
+Check an upgrade path in an isolated database before deploying it. The
+rehearsal creates a throwaway database, replays the production migration
+registry from a selectable historical revision with synthetic data, applies
+the remaining revisions, validates the expected tables and that the synthetic
+rows survived, re-runs the registry (a rerun must apply nothing new), and
+drops the throwaway database even when a revision fails. It never opens the
+production database: the admin URL is read only from
+`FORTEXA_REHEARSAL_ADMIN_URL`, must point at a maintenance database (for
+example `postgres`) on a non-production server, and is refused if it resolves
+to the same host and database as `DATABASE_URL`.
+
+```bash
+FORTEXA_REHEARSAL_ADMIN_URL=postgres://fortexa:secret@localhost:5432/postgres \
+  npm run db:rehearse-migrations -- --from 002_audit_hash_chain
+```
+
+Expected output (abridged):
+
+```json
+{
+  "database": "fortexa_rehearsal_1a2b3c4d5e6f",
+  "fromRevision": "002_audit_hash_chain",
+  "appliedBeforeSeed": ["001_initial_storage", "002_audit_hash_chain"],
+  "appliedAfterSeed": [
+    "003_submit_idempotency",
+    "004_wallet_expiration",
+    "005_audit_chain_sequence"
+  ],
+  "rerunApplied": [],
+  "syntheticRowsRetained": true,
+  "firstFailedRevision": null,
+  "cleanedUp": true
+}
+Migration rehearsal passed from 002_audit_hash_chain; throwaway database fortexa_rehearsal_1a2b3c4d5e6f dropped.
+```
+
+Omit `--from` (or pass `--from none`) for a fresh-install rehearsal. On
+failure the report names the first failed revision, later revisions are not
+attempted, and the exit code is non-zero.
+
 ---
 
 ## 15) 🧱 Stack (Appendix)
