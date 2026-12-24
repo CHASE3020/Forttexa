@@ -475,6 +475,26 @@ Minimized policy:
 
 Use `--json` for the full report, `--budget <n>` to lower the evaluation cap, and `--trigger NONE` to preserve only the decision. A scenario whose original policy does not reproduce the target is reported as `Reproduced: no` and the command exits with status 1; it never claims a reduction it did not verify.
 
+### Checking stored policies before an upgrade
+
+`npm run policy:inspect -- <directory>` reads every `*.json` file directly inside a directory and says which stored policy documents would need migration, using `parseStoredPolicy` (`src/lib/policy/migrations.ts`) for every decision. It is strictly read-only: files are opened for reading only and nothing is written.
+
+```
+$ npm run policy:inspect -- src/lib/policy/__fixtures__
+Policy migration readiness: src/lib/policy/__fixtures__
+  11 examined: 4 current, 3 migratable, 4 rejected, 0 unreadable (0 not .json, ignored)
+  current     default.json
+  migratable  invalid-missing-hours.json  fills: allowedHours
+  ...
+  rejected    v0-missing-optional-fields.json  invalid-fields: allowedHours, blockedTools, riskThreshold
+Not ready (exit 1).
+```
+
+- **current**: loads as is. **migratable**: loads once the listed optional fields are filled from defaults. **rejected**: does not load; the report names the fields at fault (`invalid-fields`), or says `invalid-json`, `invalid-schema-version` or `unknown-schema-version`. Policy values are never copied into the report.
+- `--json` prints the same report as stable JSON (files sorted by name, fixed key order, includes `exitCode`).
+- Bounds: `--max-files N` (default 1000), `--max-bytes N` per file (default 1 MiB). Only regular files are read; symbolic links and directories named `*.json` are reported as `not-a-regular-file`.
+- Exit codes: `0` nothing rejected or unreadable, `1` a document is rejected, `2` a path is unreadable or the scan was cut short, `3` both, `64` usage error.
+
 ### Env example duplicate check
 
 `npm run check:env-duplicates` reads `.env.example`, skips blank lines and full-line comments, and exits non-zero when a variable name is assigned more than once. The report lists each duplicate key with its line numbers. CI runs the same command.
