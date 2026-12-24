@@ -34,11 +34,18 @@ Session tokens are signed HMAC-SHA256 cookies (`fortexa_session`) carrying a gen
 | GET | `/api/health` | Public | 200 | 200 | No | Returns service health, env flags, and the `ready`/`failingChecks` readiness verdict the dashboard gates actions on; no auth required |
 | GET | `/api/metrics` | operator only | 401 | 403 | No | Returns Prometheus or JSON metrics snapshot |
 
+### Ops Routes
+
+| Method | Route | Access Level | Unauthenticated | Viewer | State-Changing | Notes |
+|--------|-------|-------------|-----------------|--------|----------------|-------|
+| GET | `/api/ops/submit-leases` | operator only | 401 | 403 | No | Read-only aggregate of unresolved submission leases: `active`, `expired`, and `unknownExpiry` counts plus `collectedAt`. Covers both storage paths (Postgres and the JSON file store); never returns keys, payloads, or individual lease records. |
+
 ### Audit Routes
 
 | Method | Route | Access Level | Unauthenticated | Viewer | State-Changing | Notes |
 |--------|-------|-------------|-----------------|--------|----------------|-------|
 | GET | `/api/audit` | operator, viewer | 401 | 200 | No | Lists audit entries for the authenticated user; `limit` defaults to 50 and must be 1–100, while numeric `offset` or `cursor` defaults to 0 and must be 0–10,000. `cursor` is an offset alias; do not send both. Invalid values return 400 with `invalid_pagination_parameters`; successful responses include `pagination.nextCursor`. |
+| GET | `/api/audit/{id}` | operator, viewer | 401 | 200 (own records only) | No | Single-record lookup for deep links. The server scopes the query to the session user; a record owned by another account returns the same 404 body as a missing id, so the route cannot be used to probe other accounts. Credential-shaped fields are redacted before the response leaves the route. |
 | GET | `/api/audit/export` | operator, viewer | 401 | 200 (scope=mine only) | No | Exports audit entries; viewers restricted to `scope=mine`; operators may use `scope=all` |
 
 ### Decision Routes

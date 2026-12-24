@@ -13,6 +13,7 @@ import {
   type MetricIntervalState,
   type MetricObservation,
 } from "@/lib/observability/metric-intervals";
+import { SubmitLeasePanel } from "@/components/submit-lease-panel";
 import type { MetricsSnapshot, OpsCounters } from "@/lib/observability/metrics";
 
 type BlocklistHealth = {
@@ -371,6 +372,8 @@ export function OpsDashboard({ initialMetrics }: { initialMetrics?: MetricsRespo
           <code className="font-mono">GET /api/metrics</code>. Empty snapshot reads as zeroes.
         </p>
       </section>
+
+      <SubmitLeasePanel />
 
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <Card>

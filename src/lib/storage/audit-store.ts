@@ -200,9 +200,41 @@ function nextAuditTimestamp(timestamp: string, previousTimestamp?: string) {
   return new Date(Math.max(requested, previous + 1)).toISOString();
 }
 
+/**
+ * Single-record lookup scoped to the owner. `user_id` is always part of the
+ * query, so a record belonging to another account is indistinguishable from a
+ * record that does not exist.
+ */
+export async function getAuditEntryForUser(
+  userId: string,
+  entryId: string,
+): Promise<AuditEntry | null> {
+  if (!userId || !entryId) return null;
+
+  const db = await runWithDatabase("getAuditEntryForUser", async (pool) => {
+    const result = await pool.query<{ payload: AuditEntry }>(
+      `
+        SELECT payload
+        FROM fortexa_audit_entries
+        WHERE user_id = $1 AND id = $2
+        LIMIT 1
+      `,
+      [userId, entryId],
+    );
+
+    return result.rows[0]?.payload ?? null;
+  });
+
+  if (db.available) {
+    return db.value;
+  }
+
+  const store = await readStore();
+  return (store.auditByUser[userId] ?? []).find((entry) => entry.id === entryId) ?? null;
+}
+
 export async function getAuditEntryById(userId: string, entryId: string) {
-  const entries = await listAuditEntries(userId);
-  return entries.find((entry) => entry.id === entryId);
+  return (await getAuditEntryForUser(userId, entryId)) ?? undefined;
 }
 
 export async function listAuditEntries(

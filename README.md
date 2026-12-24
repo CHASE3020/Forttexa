@@ -235,6 +235,7 @@ Additional behavior:
 
 - Decisions are appended to audit store at evaluation time.
 - `/activity` reads entries by authenticated session user id.
+- Each decision has a stable deep link (`/activity?entry=<id>`) backed by the user-scoped `GET /api/audit/{id}` lookup; see [docs/audit-deep-links.md](docs/audit-deep-links.md).
 - Export endpoint supports `mine` and `all` scopes in JSON/CSV.
 - The activity timeline can reconcile a submitted payment against Stellar Testnet on demand via `GET /api/stellar/transaction-status?auditEntryId=…`. The lookup is read-only, resolves the transaction hash from the caller's own audit entry (never from the request), and reports one of `confirmed`, `unsuccessful`, `not_found`, or `unavailable`. It never submits or re-submits a transaction.
 
@@ -611,6 +612,7 @@ JSON `POST` routes that accept request bodies enforce a shared size limit before
 
 ### Audit / Observability
 - `GET /api/audit`
+- `GET /api/audit/{id}` — single-record lookup for deep links; scoped to the session user and identical 404 for missing and cross-account ids (see [docs/audit-deep-links.md](docs/audit-deep-links.md))
 - `GET /api/audit/export?format=json|csv&scope=mine|all&from=<ISO8601>&to=<ISO8601>&decision=APPROVE|WARN|REQUIRE_APPROVAL|BLOCK&domain=<string>&actionId=<string>`
   - **Filters:** `from` / `to` (ISO 8601 date), `decision`, `domain`, `actionId` — all optional
   - **Scope:** `mine` (own entries) or `all` (operator only)
@@ -624,6 +626,7 @@ JSON `POST` routes that accept request bodies enforce a shared size limit before
     contract (what is redacted, what is preserved, and how to extend it).
 - `GET /api/health`
 - `GET /api/metrics` (`?format=prometheus`)
+- `GET /api/ops/submit-leases` (`operator`) — read-only aggregate of unresolved submission leases (`active`, `expired`, `unknownExpiry`, `collectedAt`); counts only, never keys or payloads
 
 ### Stellar
 - `GET /api/stellar/balance`
@@ -702,7 +705,7 @@ or `signedXdr` strings.
 - `/console` → Decisioning + payment execution console
 - `/policies` → Policy editor, history, rollback
 - `/scenarios` → Scenario gallery
-- `/activity` → Audit trail timeline
+- `/activity` → Audit trail timeline with deep links to individual decisions
 - `/ops` → Operations/telemetry dashboard
 - `404` → Branded not-found page (`src/app/not-found.tsx`) with safe navigation (`/` and `/console`) without path reflection
 
@@ -720,6 +723,7 @@ or `signedXdr` strings.
   - error rate
   - signed tx count
   - blocklist feed health (configured, domain count, last refresh, errors)
+  - unresolved submit lease counts (`active`, `expired`, `unknownExpiry`) from `GET /api/ops/submit-leases`, in a refreshable panel with loading and unavailable states
   - top routes + rolling trend
 
 Ops dashboard initial load is optimized so core telemetry renders first; slow TX-count fetch no longer blocks first paint.
