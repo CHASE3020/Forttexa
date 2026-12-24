@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 
 import { AllowanceEstimatePanel } from "@/components/allowance-estimate-panel";
+import { BatchPreflightPanel } from "@/components/batch-preflight-panel";
 import { DecisionBadge } from "@/components/decision-badge";
 import { DecisionResultView, type EngineDecisionResult } from "@/components/decision-result-view";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -509,6 +510,7 @@ export function DecisionConsole() {
       {step <= 2 && !decisionData && activeAction ? (
         <AllowanceEstimatePanel amount={String(activeAction.amountXLM)} />
       ) : null}
+      <BatchPreflightPanel disabled={sessionLoading || !isOperator} />
 
       {/* Step 1: Intent */}
       {step === 1 ? (
