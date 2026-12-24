@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock global.fetch — no browser wallet involved anywhere in this suite.
 const fetchMock = vi.fn();
@@ -33,9 +33,27 @@ vi.mock("@/components/policy-import-export", () => ({
   PolicyImportExport: () => null,
 }));
 
-// Session stub: operator role, no wallet, no session loading.
+// Session stub: operator role, no wallet, no session loading unless a test opts in.
+const sessionState = vi.hoisted(() => ({
+  loading: false,
+  sessionLoading: false,
+  isOperator: true,
+  authenticated: false,
+  userId: undefined as string | undefined,
+  wallet: undefined as string | undefined,
+  email: undefined as string | undefined,
+}));
+const DEFAULT_SESSION = {
+  loading: false,
+  sessionLoading: false,
+  isOperator: true,
+  authenticated: false,
+  userId: undefined,
+  wallet: undefined,
+  email: undefined,
+};
 vi.mock("@/lib/auth/use-auth-session", () => ({
-  useAuthSession: () => ({ loading: false, sessionLoading: false, isOperator: true }),
+  useAuthSession: () => ({ ...sessionState }),
 }));
 
 // Mock React state so the component can be driven without a DOM.
@@ -44,6 +62,7 @@ let refIndex = 0;
 const states: unknown[] = [];
 const setters: Array<(value: unknown) => void> = [];
 const refs: Array<{ current: unknown }> = [];
+const effectCbs: Array<() => void> = [];
 let mockEffectCb: (() => void) | null = null;
 
 vi.mock("react", async () => {
@@ -68,6 +87,7 @@ vi.mock("react", async () => {
       return [states[currentIndex], setters[currentIndex]];
     },
     useEffect: (effect: () => void) => {
+      effectCbs.push(effect);
       mockEffectCb = effect;
     },
     useRef: (initialValue: unknown) => {
@@ -83,6 +103,8 @@ vi.mock("react", async () => {
 });
 
 import { PolicyEditor } from "./policy-editor";
+import { PolicyConflicts } from "./policy-conflicts";
+import { POLICY_DRAFT_SCHEMA_VERSION, policyDraftStorageKey } from "@/lib/policy/draft-recovery";
 import type { PolicyValidationGate } from "@/lib/policy/activation";
 import type { PolicyConfig } from "@/lib/types/domain";
 
@@ -165,7 +187,7 @@ async function flush() {
   await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-type Tree = { props?: Record<string, unknown> };
+type Tree = { type?: unknown; props?: Record<string, unknown> };
 
 function renderEditor() {
   hookIndex = 0;
@@ -188,6 +210,22 @@ function findByTestId(node: unknown, testId: string): Tree | undefined {
     const tree = node as Tree;
     if (tree.props?.["data-testid"] === testId) return tree;
     return findByTestId(tree.props?.children, testId);
+  }
+  return undefined;
+}
+
+function findByType(node: unknown, type: unknown): Tree | undefined {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const hit = findByType(child, type);
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+  if (node && typeof node === "object" && "props" in (node as Tree)) {
+    const tree = node as Tree;
+    if (tree.type === type) return tree;
+    return findByType(tree.props?.children, type);
   }
   return undefined;
 }
@@ -241,7 +279,9 @@ describe("PolicyEditor activation gate", () => {
     states.length = 0;
     setters.length = 0;
     refs.length = 0;
+    effectCbs.length = 0;
     mockEffectCb = null;
+    Object.assign(sessionState, DEFAULT_SESSION);
     fetchMock.mockReset();
   });
 
@@ -476,9 +516,9 @@ describe("PolicyEditor activation gate", () => {
 });
 
 // State slot indices added by the read-only rule history panel.
-const RULE_QUERY_INDEX = 23;
-const INSPECTED_RULE_INDEX = 24;
-const INSPECTED_VERSION_INDEX = 25;
+const RULE_QUERY_INDEX = 24;
+const INSPECTED_RULE_INDEX = 25;
+const INSPECTED_VERSION_INDEX = 26;
 
 const TRACE_HISTORY = [
   {
@@ -498,7 +538,9 @@ describe("PolicyEditor rule history trace panel", () => {
     hookIndex = 0;
     states.length = 0;
     setters.length = 0;
+    effectCbs.length = 0;
     mockEffectCb = null;
+    Object.assign(sessionState, DEFAULT_SESSION);
     fetchMock.mockReset();
   });
 
@@ -558,5 +600,126 @@ describe("PolicyEditor rule history trace panel", () => {
     const gaps = findByTestId(renderEditor(), "rule-history-gaps");
     expect(gaps).toBeDefined();
     expect(treeText(gaps)).toContain("Missing between v1 and v3: v2");
+  });
+});
+
+describe("PolicyEditor draft recovery", () => {
+  const storageData = new Map<string, string>();
+  const draftPolicy: PolicyConfig = {
+    ...POLICY,
+    allowedDomains: ["api.example.com", "shared.example.com"],
+    blockedDomains: ["malicious.com", "shared.example.com"],
+    allowedTools: ["research-pro", "shared-tool"],
+    blockedTools: ["shadow-shell", "shared-tool"],
+  };
+
+  function storeDraft(accountKey: string): void {
+    storageData.set(
+      policyDraftStorageKey(accountKey, 1),
+      JSON.stringify({
+        schemaVersion: POLICY_DRAFT_SCHEMA_VERSION,
+        accountKey,
+        baselineVersion: 1,
+        policy: draftPolicy,
+        savedAt: "2026-12-21T00:00:00.000Z",
+      }),
+    );
+  }
+
+  beforeEach(() => {
+    hookIndex = 0;
+    refIndex = 0;
+    states.length = 0;
+    setters.length = 0;
+    refs.length = 0;
+    effectCbs.length = 0;
+    mockEffectCb = null;
+    fetchMock.mockReset();
+    Object.assign(sessionState, DEFAULT_SESSION, {
+      authenticated: true,
+      userId: "operator-1",
+    });
+    storageData.clear();
+    const sessionStorage = {
+      get length() {
+        return storageData.size;
+      },
+      key: (index: number) => Array.from(storageData.keys())[index] ?? null,
+      getItem: (key: string) => storageData.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storageData.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storageData.delete(key);
+      },
+      clear: () => storageData.clear(),
+    };
+    vi.stubGlobal("window", { sessionStorage, confirm: () => true });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  async function loadPolicyAndScanDrafts() {
+    setupFetch({});
+    renderEditor();
+    mockEffectCb!(); // mount effect loads policy
+    await flush();
+    expect(getStatus()).toBe("Policy loaded.");
+
+    effectCbs.length = 0;
+    renderEditor();
+    // Effect 0 checks the network; effect 1 scans tab storage for drafts.
+    const draftScanEffect = effectCbs[1];
+    expect(draftScanEffect).toBeDefined();
+    draftScanEffect!();
+    await flush();
+  }
+
+  it("restores a draft for the current account and recomputes allow/block diagnostics", async () => {
+    storeDraft("operator-1");
+    await loadPolicyAndScanDrafts();
+
+    const recoveryTree = renderEditor();
+    expect(findByTestId(recoveryTree, "policy-draft-recovery")).toBeDefined();
+    click(findByTestId(recoveryTree, "restore-policy-draft-button"));
+
+    const restoredTree = renderEditor();
+    expect(getStatus()).toBe("Recovered unsaved policy draft.");
+    expect(states[1]).toBe("api.example.com\nshared.example.com");
+    expect(states[2]).toBe("malicious.com\nshared.example.com");
+    expect(states[3]).toBe("research-pro\nshared-tool");
+    expect(states[4]).toBe("shadow-shell\nshared-tool");
+
+    const panel = findByType(restoredTree, PolicyConflicts);
+    expect(panel).toBeDefined();
+    const conflicts = panel!.props!.conflicts as Array<{ value: string }>;
+    expect(conflicts.map((conflict) => conflict.value)).toEqual(["shared.example.com", "shared-tool"]);
+  });
+
+  it("never offers or restores a previous account's draft", async () => {
+    storeDraft("operator-2");
+    await loadPolicyAndScanDrafts();
+
+    let tree = renderEditor();
+    expect(findByTestId(tree, "policy-draft-recovery")).toBeUndefined();
+    expect(findByTestId(tree, "policy-stale-drafts")).toBeUndefined();
+    expect(states[1]).toBe("api.example.com");
+    expect(storageData.has(policyDraftStorageKey("operator-2", 1))).toBe(true);
+
+    // A draft recovered for one account is not shown or applied after the account changes.
+    storageData.clear();
+    storeDraft("operator-1");
+    effectCbs.length = 0;
+    renderEditor();
+    effectCbs[1]!();
+    await flush();
+    expect(findByTestId(renderEditor(), "policy-draft-recovery")).toBeDefined();
+
+    sessionState.userId = "operator-2";
+    tree = renderEditor();
+    expect(findByTestId(tree, "policy-draft-recovery")).toBeUndefined();
+    expect(states[1]).toBe("api.example.com");
   });
 });
