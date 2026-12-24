@@ -46,6 +46,7 @@ Session tokens are signed HMAC-SHA256 cookies (`fortexa_session`) carrying a gen
 |--------|-------|-------------|-----------------|--------|----------------|-------|
 | GET | `/api/audit` | operator, viewer | 401 | 200 | No | Lists audit entries for the authenticated user; `limit` defaults to 50 and must be 1–100, while numeric `offset` or `cursor` defaults to 0 and must be 0–10,000. `cursor` is an offset alias; do not send both. Invalid values return 400 with `invalid_pagination_parameters`; successful responses include `pagination.nextCursor`. |
 | GET | `/api/audit/{id}` | operator, viewer | 401 | 200 (own records only) | No | Single-record lookup for deep links. The server scopes the query to the session user; a record owned by another account returns the same 404 body as a missing id, so the route cannot be used to probe other accounts. Credential-shaped fields are redacted before the response leaves the route. |
+| GET | `/api/audit/count` | operator only | 401 | 403 | No | Returns only the cross-user count of audit rows with a non-empty Stellar transaction hash and the collection timestamp |
 | GET | `/api/audit/export` | operator, viewer | 401 | 200 (scope=mine only) | No | Exports audit entries; viewers restricted to `scope=mine`; operators may use `scope=all` |
 
 ### Decision Routes
@@ -93,6 +94,7 @@ The following routes carry the highest authorization risk because they can trigg
 | `POST /api/decision` | High | Appends permanent audit entries; consumes daily XLM usage quota |
 | `POST /api/policy` | High | Replaces active policy; controls all subsequent decision outcomes |
 | `POST /api/policy/rollback` | High | Reverts policy to a past version; can re-expose previously blocked behaviors |
+| `GET /api/audit/count` | Medium | Exposes one aggregate across users; operator-only and returns no audit entries |
 | `GET /api/audit/export` | High | Bulk data export; operator can access all users' entries via `scope=all` |
 | `POST /api/stellar/build-payment` | High | Constructs unsigned Stellar payment transactions; gated by quote verification |
 | `POST /api/stellar/submit-signed` | High | Broadcasts signed Stellar transactions to the network; irreversible |

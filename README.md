@@ -605,6 +605,12 @@ JSON `POST` routes that accept request bodies enforce a shared size limit before
 - `POST /api/policy/rollback` (`operator`)
 - `POST /api/policy/rollback/preview` (`operator`) — read-only rollback impact preview
 
+When a policy save returns a version conflict, the policy editor can compare the
+loaded baseline, local draft, and latest server policy. Non-overlapping field
+changes are combined; conflicting fields require an explicit local/server
+choice. Applying the preview rebases an unsaved draft on the latest version;
+the operator must still save it explicitly.
+
 ### Decision / Planning
 - `POST /api/decision` (`operator`)
 - `POST /api/decision/estimate` (`operator`, `signer`, `viewer`): read-only estimate of how an amount uses the per-transaction and daily limits, in exact stroops. Consumes no usage, writes no audit entry, never decides; the console shows it before a decision is recorded (`src/lib/decision/allowance-estimate.ts`).
@@ -613,6 +619,7 @@ JSON `POST` routes that accept request bodies enforce a shared size limit before
 ### Audit / Observability
 - `GET /api/audit`
 - `GET /api/audit/{id}` — single-record lookup for deep links; scoped to the session user and identical 404 for missing and cross-account ids (see [docs/audit-deep-links.md](docs/audit-deep-links.md))
+- `GET /api/audit/count` (`operator`) — returns only the number of audit rows with a non-empty Stellar transaction hash and the collection timestamp
 - `GET /api/audit/export?format=json|csv&scope=mine|all&from=<ISO8601>&to=<ISO8601>&decision=APPROVE|WARN|REQUIRE_APPROVAL|BLOCK&domain=<string>&actionId=<string>`
   - **Filters:** `from` / `to` (ISO 8601 date), `decision`, `domain`, `actionId` — all optional
   - **Scope:** `mine` (own entries) or `all` (operator only)
