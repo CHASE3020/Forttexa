@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { History } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -8,7 +8,13 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useAuthSession } from "@/lib/auth/use-auth-session";
-import type { SimulationReport, SimulationSource } from "@/lib/decision/simulate";
+import {
+  beginSimulationRequest,
+  isSimulationRequestCurrent,
+  type SimulationRequestLifecycle,
+  type SimulationReport,
+  type SimulationSource,
+} from "@/lib/decision/simulate";
 import {
   applyValidateResponse,
   buildValidationDisplayErrors,
@@ -179,6 +185,11 @@ export function PolicyEditor({
   const [ruleQuery, setRuleQuery] = useState("");
   const [inspectedRuleKey, setInspectedRuleKey] = useState<string | null>(null);
   const [inspectedVersion, setInspectedVersion] = useState<number | null>(null);
+  const [simulationLifecycle, setSimulationLifecycle] = useState<SimulationRequestLifecycle>({
+    status: "idle",
+  });
+  const simulationRequestId = useRef(0);
+  const liveDraftKey = useRef<string | null>(null);
 
   const sensitivePayload = hasSensitiveField(policy);
   const networkMismatch = !networkMatches || serverNetworkMatches === false;
@@ -252,6 +263,14 @@ export function PolicyEditor({
     document.getElementById(POLICY_CONFLICTS_TITLE_ID)?.focus();
   }
 
+  const invalidateSimulation = useCallback(() => {
+    simulationRequestId.current += 1;
+    setSimulationLifecycle({ status: "idle" });
+    setSimulating(false);
+    setSimulation(null);
+    setSimStatus(null);
+  }, []);
+
   const loadPolicy = useCallback(async () => {
     setLoading(true);
     try {
@@ -272,13 +291,14 @@ export function PolicyEditor({
       setVersion(payload.version ?? null);
       setConflict(null);
       setValidationGate(INITIAL_POLICY_VALIDATION_GATE);
+      invalidateSimulation();
       setStatus("Policy loaded.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Unexpected policy load error.");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [invalidateSimulation]);
 
   /**
    * Pull the latest server version and replace the editor draft with it.
@@ -315,6 +335,7 @@ export function PolicyEditor({
       setVersion(payload.version ?? null);
       setConflict(null);
       setValidationGate(INITIAL_POLICY_VALIDATION_GATE);
+      invalidateSimulation();
       setStatus("Reloaded latest policy from server. Local edits discarded — please re-enter your changes.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Unexpected reload error.");
@@ -422,6 +443,7 @@ export function PolicyEditor({
       setVersion(payload.version ?? null);
       setStatus(successStatus);
       resetActivationGate();
+      invalidateSimulation();
       await loadHistory();
       return true;
     } catch (error) {
@@ -499,6 +521,17 @@ export function PolicyEditor({
       return;
     }
 
+    const submittedDraftKey = currentDraftKey;
+    if (!submittedDraftKey) {
+      setSimStatus("Policy is not loaded yet.");
+      return;
+    }
+
+    const requestId = simulationRequestId.current + 1;
+    simulationRequestId.current = requestId;
+    liveDraftKey.current = submittedDraftKey;
+    const pendingLifecycle = beginSimulationRequest(requestId, submittedDraftKey);
+    setSimulationLifecycle(pendingLifecycle);
     setSimulating(true);
     setSimStatus(null);
     try {
@@ -512,13 +545,35 @@ export function PolicyEditor({
 
       const payload = (await response.json()) as SimulationResponse;
 
+      if (
+        !isSimulationRequestCurrent(
+          pendingLifecycle,
+          simulationRequestId.current,
+          liveDraftKey.current ?? "",
+        )
+      ) {
+        return;
+      }
+
       if (!response.ok || payload.error || !payload.report) {
         setSimulation(null);
-        setSimStatus(payload.error ?? "Simulation failed. Check the policy values and try again.");
+        const error = payload.error ?? "Simulation failed. Check the policy values and try again.";
+        setSimulationLifecycle({
+          status: "failed",
+          requestId,
+          submittedDraftKey,
+          error,
+        });
+        setSimStatus(error);
         return;
       }
 
       setSimulation(payload.report);
+      setSimulationLifecycle({
+        status: "succeeded",
+        requestId,
+        submittedDraftKey,
+      });
 
       const { changed, total } = payload.report.summary;
       const auditNote =
@@ -531,10 +586,28 @@ export function PolicyEditor({
         `Simulated ${total} case(s): ${changed} decision(s) would change. Nothing was saved.${auditNote}`,
       );
     } catch (error) {
+      if (
+        !isSimulationRequestCurrent(
+          pendingLifecycle,
+          simulationRequestId.current,
+          liveDraftKey.current ?? "",
+        )
+      ) {
+        return;
+      }
+      const errorMessage = error instanceof Error ? error.message : "Unexpected simulation error.";
       setSimulation(null);
-      setSimStatus(error instanceof Error ? error.message : "Unexpected simulation error.");
+      setSimulationLifecycle({
+        status: "failed",
+        requestId,
+        submittedDraftKey,
+        error: errorMessage,
+      });
+      setSimStatus(errorMessage);
     } finally {
-      setSimulating(false);
+      if (simulationRequestId.current === requestId) {
+        setSimulating(false);
+      }
     }
   }
 
@@ -645,6 +718,7 @@ export function PolicyEditor({
       setRollbackPreviewVersion(null);
       setRollbackPreviewStatus(null);
       resetActivationGate();
+      invalidateSimulation();
       setStatus(`Rollback successful to version ${versionToRollback}.`);
       await loadHistory();
     } catch (error) {
@@ -682,6 +756,7 @@ export function PolicyEditor({
       setBlockedTools(listToText(payload.policy.blockedTools));
       setUpdatedAt(payload.updatedAt ?? null);
       setVersion(payload.version ?? null);
+      invalidateSimulation();
       setStatus("Policy imported successfully.");
       await loadHistory();
     } catch (error) {
@@ -754,9 +829,10 @@ export function PolicyEditor({
               type="number"
               value={policy?.perTxCapXLM ?? 0}
               disabled={writeDisabled}
-              onChange={(event) =>
-                setPolicy((prev) => (prev ? { ...prev, perTxCapXLM: Number(event.target.value) || 0 } : prev))
-              }
+              onChange={(event) => {
+                invalidateSimulation();
+                setPolicy((prev) => (prev ? { ...prev, perTxCapXLM: Number(event.target.value) || 0 } : prev));
+              }}
             />
           </div>
           <div className="rounded-xl bg-[hsl(var(--muted)/0.35)] p-3">
@@ -765,9 +841,10 @@ export function PolicyEditor({
               type="number"
               value={policy?.dailyCapXLM ?? 0}
               disabled={writeDisabled}
-              onChange={(event) =>
-                setPolicy((prev) => (prev ? { ...prev, dailyCapXLM: Number(event.target.value) || 0 } : prev))
-              }
+              onChange={(event) => {
+                invalidateSimulation();
+                setPolicy((prev) => (prev ? { ...prev, dailyCapXLM: Number(event.target.value) || 0 } : prev));
+              }}
             />
           </div>
           <div className="rounded-xl bg-[hsl(var(--muted)/0.35)] p-3">
@@ -776,9 +853,10 @@ export function PolicyEditor({
               type="number"
               value={policy?.maxToolCallsPerDay ?? 0}
               disabled={writeDisabled}
-              onChange={(event) =>
-                setPolicy((prev) => (prev ? { ...prev, maxToolCallsPerDay: Number(event.target.value) || 0 } : prev))
-              }
+              onChange={(event) => {
+                invalidateSimulation();
+                setPolicy((prev) => (prev ? { ...prev, maxToolCallsPerDay: Number(event.target.value) || 0 } : prev));
+              }}
             />
           </div>
           <div className="rounded-xl bg-[hsl(var(--muted)/0.35)] p-3">
@@ -787,9 +865,10 @@ export function PolicyEditor({
               type="number"
               value={policy?.riskThreshold ?? 0}
               disabled={writeDisabled}
-              onChange={(event) =>
-                setPolicy((prev) => (prev ? { ...prev, riskThreshold: Number(event.target.value) || 0 } : prev))
-              }
+              onChange={(event) => {
+                invalidateSimulation();
+                setPolicy((prev) => (prev ? { ...prev, riskThreshold: Number(event.target.value) || 0 } : prev));
+              }}
             />
           </div>
         </CardContent>
@@ -810,7 +889,10 @@ export function PolicyEditor({
               className="min-h-32 w-full rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring)/0.4)]"
               value={allowedDomains}
               disabled={writeDisabled}
-              onChange={(event) => setAllowedDomains(event.target.value)}
+              onChange={(event) => {
+                invalidateSimulation();
+                setAllowedDomains(event.target.value);
+              }}
             />
           </CardContent>
         </Card>
@@ -828,7 +910,10 @@ export function PolicyEditor({
               className="min-h-32 w-full rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring)/0.4)]"
               value={blockedDomains}
               disabled={writeDisabled}
-              onChange={(event) => setBlockedDomains(event.target.value)}
+              onChange={(event) => {
+                invalidateSimulation();
+                setBlockedDomains(event.target.value);
+              }}
             />
           </CardContent>
         </Card>
@@ -846,7 +931,10 @@ export function PolicyEditor({
               className="min-h-32 w-full rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring)/0.4)]"
               value={allowedTools}
               disabled={writeDisabled}
-              onChange={(event) => setAllowedTools(event.target.value)}
+              onChange={(event) => {
+                invalidateSimulation();
+                setAllowedTools(event.target.value);
+              }}
             />
           </CardContent>
         </Card>
@@ -864,7 +952,10 @@ export function PolicyEditor({
               className="min-h-32 w-full rounded-xl border border-[hsl(var(--border))] bg-[hsl(var(--muted)/0.4)] px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--ring)/0.4)]"
               value={blockedTools}
               disabled={writeDisabled}
-              onChange={(event) => setBlockedTools(event.target.value)}
+              onChange={(event) => {
+                invalidateSimulation();
+                setBlockedTools(event.target.value);
+              }}
             />
           </CardContent>
         </Card>
@@ -1186,7 +1277,14 @@ export function PolicyEditor({
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
-            <Button onClick={runSimulation} disabled={writeDisabled || simulating}>
+            <Button
+              onClick={runSimulation}
+              disabled={
+                writeDisabled ||
+                simulating ||
+                simulationLifecycle.status === "pending"
+              }
+            >
               {simulating ? "Simulating..." : "Run simulation"}
             </Button>
             <label className="flex items-center gap-2 text-sm text-[hsl(var(--muted-foreground))]">
@@ -1194,7 +1292,10 @@ export function PolicyEditor({
                 type="checkbox"
                 checked={includeAudit}
                 disabled={writeDisabled || simulating}
-                onChange={(event) => setIncludeAudit(event.target.checked)}
+                onChange={(event) => {
+                  invalidateSimulation();
+                  setIncludeAudit(event.target.checked);
+                }}
               />
               Include recent audit sample
             </label>
