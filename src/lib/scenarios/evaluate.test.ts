@@ -66,13 +66,13 @@ describe("evaluateScenarioCatalogAgainstActivePolicy", () => {
       expect(seed).toBeDefined();
       expect(entry.scenario.id).toBe(seed!.id);
       expect(entry.expected).toBe(seed!.expectedDecision);
-      // Demo decision uses the catalog policy (no allowedHours).
       expect(entry.demo).toBeDefined();
-      // Active decision uses the active policy (perTxCapXLM: 5).
       expect(entry.active).toBeDefined();
+      expect(Array.isArray(entry.demoRuleCodes)).toBe(true);
       expect(Array.isArray(entry.activeRuleCodes)).toBe(true);
       expect(Array.isArray(entry.changedRuleCodes)).toBe(true);
       expect(typeof entry.changed).toBe("boolean");
+      expect(typeof entry.fallback).toBe("boolean");
     }
   });
 
@@ -112,7 +112,17 @@ describe("evaluateScenarioCatalogAgainstActivePolicy", () => {
     for (const entry of comparison.evaluations) {
       expect(entry.active).toBe(entry.demo);
       expect(entry.changed).toBe(false);
+      expect(entry.fallback).toBe(true);
     }
+  });
+
+  it("reports fallback flag when active policy store fails", async () => {
+    mockedGetPolicyConfig.mockRejectedValue(new Error("store down"));
+
+    const comparison = await evaluateScenarioCatalogAgainstActivePolicy();
+
+    expect(comparison.fallback).toBe(true);
+    expect(comparison.evaluations.every((e) => e.fallback)).toBe(true);
   });
 
   it("uses one consistent usage snapshot", async () => {

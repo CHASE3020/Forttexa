@@ -80,9 +80,11 @@ describe("/api/scenarios/compare route", () => {
       expect(entry.expected).toBeDefined();
       expect(entry.demo).toBeDefined();
       expect(entry.active).toBeDefined();
+      expect(Array.isArray(entry.demoRuleCodes)).toBe(true);
       expect(Array.isArray(entry.activeRuleCodes)).toBe(true);
       expect(Array.isArray(entry.changedRuleCodes)).toBe(true);
       expect(typeof entry.changed).toBe("boolean");
+      expect(typeof entry.fallback).toBe("boolean");
     }
   });
 
