@@ -90,12 +90,22 @@ export const decisionRequestSchema = z
     action: agentActionSchema.optional(),
     approvedByHuman: z.boolean().optional(),
     paymentQuoteInput: paymentQuoteInputSchema.optional(),
+    paymentQuote: z
+      .object({
+        destination: z.string(),
+        amountXLM: z.string(),
+        memo: z.string(),
+        network: z.string(),
+        asset: z.string().optional(),
+      })
+      .optional(),
   })
   .refine(
     (data) =>
       Boolean(
         data.scenarioId ||
         data.action ||
+        data.paymentQuote ||
         data.paymentQuoteInput,
       ),
     {
@@ -210,6 +220,14 @@ export type AgentActionInput = z.infer<typeof agentActionSchema>;
 export type AgentPlanInput = z.infer<typeof agentPlanSchema>;
 export type DecisionRequestInput = z.infer<typeof decisionRequestSchema>;
 export type AgentPlanRequestInput = z.infer<typeof agentPlanRequestSchema>;
+
+export const scenarioFixtureSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  description: z.string(),
+  action: z.any(),
+  expectedDecision: z.enum(["APPROVE", "WARN", "REQUIRE_APPROVAL", "BLOCK"]),
+});
 export type PolicySimulateRequestInput = z.infer<
   typeof policySimulateRequestSchema
 >;

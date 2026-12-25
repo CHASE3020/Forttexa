@@ -41,7 +41,7 @@ function chainErrorResponse(
   });
 }
 
-function chainFailureDetails(result: Extract<ChainVerificationResult, { valid: false }>) {
+function chainFailureDetails(result: ChainVerificationResult) {
   return {
     entryId: result.entryId ?? null,
     index: result.index ?? null,
