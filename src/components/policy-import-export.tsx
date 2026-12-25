@@ -185,7 +185,7 @@ export function PolicyImportExport({
     const baselineVersion = importState.baselineVersion;
 
     let cancelled = false;
-    let timer: ReturnType<typeof setTimeout>;
+    const timer: ReturnType<typeof setTimeout> = setInterval(checkBaseline, 5000);
 
     async function checkBaseline() {
       try {
@@ -209,7 +209,6 @@ export function PolicyImportExport({
     }
 
     checkBaseline();
-    timer = setInterval(checkBaseline, 5000);
 
     return () => {
       cancelled = true;
