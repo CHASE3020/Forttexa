@@ -14,7 +14,11 @@ import {
   type MetricObservation,
 } from "@/lib/observability/metric-intervals";
 import { SubmitLeasePanel } from "@/components/submit-lease-panel";
-import type { MetricsSnapshot, OpsCounters } from "@/lib/observability/metrics";
+import {
+  getSlowRoutesRanking,
+  type MetricsSnapshot,
+  type OpsCounters,
+} from "@/lib/observability/metrics";
 import {
   ANALYZER_AVAILABILITY_WINDOWS,
   DEFAULT_ANALYZER_AVAILABILITY_WINDOW,
