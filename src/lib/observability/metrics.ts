@@ -116,10 +116,11 @@ export const ALLOWED_METRIC_NAMES: ReadonlySet<string> = new Set<string>([
   "fortexa_request_errors_total",
   "fortexa_request_duration_ms_p95",
   "fortexa_decision_outcomes_total",
+  "fortexa_stellar_submit_results_total",
   "fortexa_decisions_allowed_total",
   "fortexa_decisions_denied_total",
   "fortexa_rate_limit_rejections_total",
-  "fortexa_stellar_submit_results_total",
+  "fortexa_stellar_submit_failures_total",
 ]);
 
 /**
@@ -159,6 +160,50 @@ type MetricBucket = {
 
 const buckets = new Map<MetricKey, MetricBucket>();
 const MAX_DURATIONS = 500;
+
+export const RECENT_ERROR_WINDOW_MS = 60_000;
+export const RECENT_ERROR_BUCKET_MS = 1_000;
+export const MAX_RECENT_ERROR_SERIES = 200;
+
+export type ResponseClass = "2xx" | "3xx" | "4xx" | "5xx" | "other";
+
+type RecentBucket = { count: number; errors: number };
+type RecentSeries = {
+  route: string;
+  method: string;
+  responseClass: ResponseClass;
+  buckets: Map<number, RecentBucket>;
+};
+
+const recentSeries = new Map<string, RecentSeries>();
+
+export function responseClassForStatus(statusCode: number): ResponseClass {
+  if (statusCode >= 200 && statusCode < 300) return "2xx";
+  if (statusCode >= 300 && statusCode < 400) return "3xx";
+  if (statusCode >= 400 && statusCode < 500) return "4xx";
+  if (statusCode >= 500 && statusCode < 600) return "5xx";
+  return "other";
+}
+
+function millisFrom(value: unknown): number {
+  if (typeof value === "function") {
+    return millisFrom(value());
+  }
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "number") return value;
+  if (typeof value === "string") return new Date(value).getTime();
+  return Date.now();
+}
+
+function pruneRecentSeries(nowMs: number) {
+  const oldestBucket = Math.floor((nowMs - RECENT_ERROR_WINDOW_MS) / RECENT_ERROR_BUCKET_MS);
+  for (const [key, series] of recentSeries.entries()) {
+    for (const bucketStart of series.buckets.keys()) {
+      if (bucketStart <= oldestBucket) series.buckets.delete(bucketStart);
+    }
+    if (series.buckets.size === 0) recentSeries.delete(key);
+  }
+}
 
 const WALLET_PATTERN = /G[A-Z2-7]{55}/;
 const FREE_TEXT_PATTERN = /[\s\n\r\t"'`]/;
@@ -226,10 +271,33 @@ export function recordApiMetric(input: {
   method: string;
   statusCode: number;
   durationMs: number;
+  now?: () => number | Date | string;
 }) {
   const sanitizedRoute = normalizeRoute(input.route);
   const sanitizedMethod = normalizeMethod(input.method);
   const key = keyOf(sanitizedRoute, sanitizedMethod);
+  const nowMs = millisFrom(input.now ?? Date.now);
+  const bucketStart = Math.floor(nowMs / RECENT_ERROR_BUCKET_MS);
+  const responseClass = responseClassForStatus(input.statusCode);
+  const recentKey = `${sanitizedMethod}:${sanitizedRoute}:${responseClass}`;
+
+  pruneRecentSeries(nowMs);
+  if (!recentSeries.has(recentKey) && recentSeries.size >= MAX_RECENT_ERROR_SERIES) {
+    // Recent API/error series share the fixed route×method×class budget.
+  } else {
+    const series = recentSeries.get(recentKey) ?? {
+      route: sanitizedRoute,
+      method: sanitizedMethod,
+      responseClass,
+      buckets: new Map<number, RecentBucket>(),
+    };
+    const bucket = series.buckets.get(bucketStart) ?? { count: 0, errors: 0 };
+    bucket.count += 1;
+    if (input.statusCode >= 400) bucket.errors += 1;
+    series.buckets.set(bucketStart, bucket);
+    recentSeries.set(recentKey, series);
+  }
+
 
   // Cardinality guard: drop new series once MAX_CARDINALITY is reached
   if (!buckets.has(key) && buckets.size >= MAX_CARDINALITY) {
@@ -284,69 +352,28 @@ export function getOpsCounters(): OpsCounters {
 
 export type MetricsSnapshot = ReturnType<typeof getMetricsSnapshot>;
 
-/**
- * Minimum number of samples a route×method bucket must have before it is
- * eligible for the slow-route ranking. Prevents isolating a single slow
- * request from being mistaken for a systemic problem.
- */
-export const SLOW_ROUTE_MIN_SAMPLES = 5;
-
-/**
- * Maximum number of entries in the slow-route ranking. Bounded so the
- * operator UI never has to render an unbounded table.
- */
-export const SLOW_ROUTE_MAX_RANK = 10;
-
-/** One ranked entry in the slow-route summary. */
-export interface SlowRouteEntry {
-  route: string;
-  method: string;
-  p95DurationMs: number;
-  avgDurationMs: number;
-  totalCount: number;
-  rank: number;
-}
-
-/**
- * Derive a bounded ranking of slow routes by p95 duration from the existing
- * route and method buckets.
- *
- * - Only buckets with at least `SLOW_ROUTE_MIN_SAMPLES` samples are eligible,
- *   so an isolated slow request cannot dominate the ranking.
- * - Ranking is sorted by p95 descending, with deterministic tie ordering by
- *   route then method.
- * - The result is capped at `SLOW_ROUTE_MAX_RANK` entries.
- * - Empty or reset buckets produce an empty ranking.
- */
-export function getSlowRoutesRanking(routes: MetricsSnapshot["routes"]): SlowRouteEntry[] {
-  const eligible = routes.filter((r) => r.totalCount >= SLOW_ROUTE_MIN_SAMPLES);
-
-  const ranked = eligible
-    .sort((left, right) => {
-      // Primary: p95 descending
-      if (right.p95DurationMs !== left.p95DurationMs) {
-        return right.p95DurationMs - left.p95DurationMs;
+export function getMetricsSnapshot(now?: number | Date | string | (() => number | Date | string)) {
+  const nowMs = millisFrom(now ?? Date.now);
+  pruneRecentSeries(nowMs);
+  const recent = Array.from(recentSeries.values()).map((series) => {
+    let count = 0;
+    let errors = 0;
+    for (const [bucketStart, bucket] of series.buckets) {
+      if (bucketStart >= Math.floor((nowMs - RECENT_ERROR_WINDOW_MS) / RECENT_ERROR_BUCKET_MS)) {
+        count += bucket.count;
+        errors += bucket.errors;
       }
-      // Tie-break: route ascending, then method ascending (deterministic).
-      if (left.route !== right.route) {
-        return left.route < right.route ? -1 : 1;
-      }
-      return left.method < right.method ? -1 : 1;
-    })
-    .slice(0, SLOW_ROUTE_MAX_RANK)
-    .map((r, index) => ({
-      route: r.route,
-      method: r.method,
-      p95DurationMs: r.p95DurationMs,
-      avgDurationMs: r.avgDurationMs,
-      totalCount: r.totalCount,
-      rank: index + 1,
-    }));
-
-  return ranked;
-}
-
-export function getMetricsSnapshot() {
+    }
+    return {
+      route: series.route,
+      method: series.method,
+      responseClass: series.responseClass,
+      count,
+      errors,
+      errorRate: count > 0 ? errors / count : 0,
+      windowMs: RECENT_ERROR_WINDOW_MS,
+    };
+  });
   const byRoute = Array.from(buckets.values()).map((bucket) => {
     const avgDurationMs = bucket.totalCount > 0 ? bucket.totalDurationMs / bucket.totalCount : 0;
     const p95DurationMs = percentile(bucket.durationsMs, 95);
@@ -374,8 +401,6 @@ export function getMetricsSnapshot() {
     { totalCount: 0, errorCount: 0 }
   );
 
-  const slowRoutes = getSlowRoutesRanking(byRoute);
-
   return {
     service: "fortexa",
     timestamp: new Date().toISOString(),
@@ -385,7 +410,7 @@ export function getMetricsSnapshot() {
     },
     counters: getOpsCounters(),
     routes: byRoute,
-    slowRoutes,
+    recent,
   };
 }
 
@@ -458,6 +483,16 @@ export function toPrometheusText() {
   lines.push("# TYPE fortexa_rate_limit_rejections_total counter");
   lines.push(`fortexa_rate_limit_rejections_total ${snapshot.counters.rateLimit}`);
 
+  lines.push("# HELP fortexa_stellar_submit_failures_total Total signed Stellar submissions that failed");
+  lines.push("# TYPE fortexa_stellar_submit_failures_total counter");
+  lines.push(`fortexa_stellar_submit_failures_total ${snapshot.counters.submitFailures}`);
+
+  push(renderHelpLine("fortexa_decision_outcomes_total", "Decision outcomes"));
+  push(renderTypeLine("fortexa_decision_outcomes_total", "counter"));
+  for (const [outcome, count] of decisionOutcomeCounts) {
+    push(renderMetricLine("fortexa_decision_outcomes_total", { outcome }, count));
+  }
+
   push(renderHelpLine("fortexa_stellar_submit_results_total", "Total Stellar submission attempts by result"));
   push(renderTypeLine("fortexa_stellar_submit_results_total", "counter"));
   for (const [result, count] of stellarSubmitResultCounts) {
@@ -486,6 +521,7 @@ export function recordStellarSubmitResult(result: StellarSubmitResult) {
 
 export function resetMetrics() {
   buckets.clear();
+  recentSeries.clear();
   decisionOutcomeCounts.clear();
   stellarSubmitResultCounts.clear();
   rateLimitRejections = 0;

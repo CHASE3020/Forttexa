@@ -7,9 +7,14 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import type { PolicyConfig } from "@/lib/types/domain";
-import { exportPolicyDocument, parsePolicyImport, policyImportMatchesActive, type PolicyExport } from "@/lib/policy/import-export";
+import { parsePolicyImport, policyImportMatchesActive, type PolicyExport } from "@/lib/policy/import-export";
 import { generatePolicyDiff, groupDiffChanges } from "@/lib/validation/diff";
-import { hasSensitiveField } from "@/lib/settings/save-safety";
+import {
+  buildPortableSettingsExport,
+  hasSensitiveField,
+  parsePortableSettingsExport,
+  type PortableSettingsExport,
+} from "@/lib/settings/save-safety";
 
 interface PolicyImportExportProps {
   currentPolicy: PolicyConfig | null;
@@ -23,46 +28,13 @@ type ImportState =
   | { status: "idle" }
   | { status: "validating"; content: string }
   | { status: "error"; error: string }
+  | { status: "diff_preview"; document: PolicyExport; activePolicy: PolicyConfig; jsonContent: string }
   | {
-      status: "diff_preview";
-      document: PolicyExport;
-      activePolicy: PolicyConfig;
-      activeVersion: number;
-      jsonContent?: string;
-      simulation?: SimulationPreview | null;
-      stale: boolean;
+      status: "export_preview";
+      document: PortableSettingsExport;
+      excludedPaths: string[];
+      roundTripValid: boolean;
     };
-
-interface SimulationPreview {
-  policyVersion: number;
-  report: {
-    cases: Array<{
-      id: string;
-      label: string;
-      source: string;
-      current: { decision: string; triggeredPolicies: Array<{ code: string }> };
-      proposed: { decision: string; triggeredPolicies: Array<{ code: string }> };
-      changed: boolean;
-    }>;
-    summary: {
-      total: number;
-      changed: number;
-      currentCounts: Record<string, number>;
-      proposedCounts: Record<string, number>;
-    };
-  };
-  changedByDecision: Array<{
-    from: string;
-    to: string;
-    cases: Array<{
-      id: string;
-      label: string;
-      source: string;
-      currentRuleCodes: string[];
-      proposedRuleCodes: string[];
-    }>;
-  }>;
-}
 
 export function PolicyImportExport({
   currentPolicy,
@@ -91,12 +63,31 @@ export function PolicyImportExport({
   async function exportPolicy() {
     try {
       const active = await loadActivePolicy();
-      const json = JSON.stringify(exportPolicyDocument(active.policy, active.version), null, 2);
+      const built = buildPortableSettingsExport(active.policy, active.version);
+      const roundTrip = parsePortableSettingsExport(built.document);
+      if (!roundTrip.ok) {
+        throw new Error(`Export round-trip validation failed: ${roundTrip.error}`);
+      }
+      setImportState({
+        status: "export_preview",
+        document: built.document,
+        excludedPaths: built.excludedPaths,
+        roundTripValid: true,
+      });
+    } catch (error) {
+      setImportState({ status: "error", error: error instanceof Error ? error.message : "Export failed." });
+    }
+  }
+
+  function downloadExport() {
+    if (importState.status !== "export_preview" || !importState.roundTripValid) return;
+    try {
+      const json = JSON.stringify(importState.document, null, 2);
       const blob = new Blob([json], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `policy-v${Date.now()}.json`;
+      a.download = `fortexa-settings-v${importState.document.settings.policyVersion}.json`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
@@ -104,74 +95,6 @@ export function PolicyImportExport({
     } catch (error) {
       setImportState({ status: "error", error: error instanceof Error ? error.message : "Export failed." });
     }
-  }
-
-  /**
-   * Run a read-only simulation of the candidate policy against the active
-   * policy using the seeded scenarios, with audit sampling off.
-   */
-  async function runSimulationPreview(
-    document: PolicyExport,
-    activePolicy: PolicyConfig,
-    activeVersion: number,
-  ): Promise<SimulationPreview | null> {
-    try {
-      const response = await fetch("/api/policy/simulate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          policy: document.policy,
-          includeAudit: false,
-        }),
-      });
-
-      if (!response.ok) {
-        const errorBody = await response.json().catch(() => ({}));
-        return null;
-      }
-
-      const payload = await response.json() as {
-        report: SimulationPreview["report"];
-        policyVersion?: number;
-      };
-
-      const changedByDecision = groupByDecisionChange(payload.report.cases);
-
-      return {
-        policyVersion: payload.policyVersion ?? activeVersion,
-        report: payload.report,
-        changedByDecision,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  function groupByDecisionChange(cases: SimulationPreview["report"]["cases"]): SimulationPreview["changedByDecision"] {
-    const grouped = new Map<string, SimulationPreview["changedByDecision"][number]>();
-
-    for (const c of cases) {
-      if (!c.changed) continue;
-      const key = `${c.current.decision}→${c.proposed.decision}`;
-      let group = grouped.get(key);
-      if (!group) {
-        group = {
-          from: c.current.decision,
-          to: c.proposed.decision,
-          cases: [],
-        };
-        grouped.set(key, group);
-      }
-      group.cases.push({
-        id: c.id,
-        label: c.label,
-        source: c.source,
-        currentRuleCodes: c.current.triggeredPolicies.map((p) => p.code),
-        proposedRuleCodes: c.proposed.triggeredPolicies.map((p) => p.code),
-      });
-    }
-
-    return Array.from(grouped.values());
   }
 
   /**
@@ -204,6 +127,15 @@ export function PolicyImportExport({
           return;
         }
 
+        if (parsed && typeof parsed === "object" && "format" in parsed && parsed.format === "fortexa-settings-export") {
+          const portable = parsePortableSettingsExport(parsed);
+          if (!portable.ok) {
+            setImportState({ status: "error", error: portable.error });
+            return;
+          }
+          const { policy, policyVersion } = portable.document.settings;
+          parsed = { format: "fortexa-policy-export", active: true, version: policyVersion, policy };
+        }
         const result = parsePolicyImport(parsed);
         if (!result.ok) {
           setImportState({ status: "error", error: result.error });
@@ -217,17 +149,11 @@ export function PolicyImportExport({
           return;
         }
 
-        // Run the simulation preview with audit sampling off.
-        const simulation = await runSimulationPreview(result.document, active.policy, active.version);
-
         setImportState({
           status: "diff_preview",
           document: result.document,
           activePolicy: active.policy,
-          activeVersion: active.version,
-          jsonContent: JSON.stringify(result.document.policy, null, 2),
-          simulation,
-          stale: false,
+          jsonContent: content,
         });
       } catch (err) {
         setImportState({
@@ -294,7 +220,7 @@ export function PolicyImportExport({
             className="gap-2"
           >
             <Download className="h-4 w-4" />
-            Export Policy
+            Preview Settings Export
           </Button>
 
           <Button
@@ -356,11 +282,54 @@ export function PolicyImportExport({
     );
   }
 
+  if (importState.status === "export_preview") {
+    return (
+      <Card className="border-emerald-500/40 bg-emerald-500/5">
+        <CardHeader>
+          <CardTitle>Settings Export Preview</CardTitle>
+          <CardDescription>
+            Review the portable file before download. Round-trip validation passed.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {importState.excludedPaths.length > 0 ? (
+            <Alert>
+              <AlertTitle>Excluded paths</AlertTitle>
+              <AlertDescription>
+                <ul className="list-disc pl-5 text-xs">
+                  {importState.excludedPaths.map((path) => (
+                    <li key={path} className="font-mono">{path}</li>
+                  ))}
+                </ul>
+              </AlertDescription>
+            </Alert>
+          ) : (
+            <p className="text-xs text-[hsl(var(--muted-foreground))]">
+              No unsupported or sensitive fields were excluded.
+            </p>
+          )}
+          <pre
+            className="max-h-72 overflow-auto rounded bg-[hsl(var(--muted)/0.4)] p-3 text-xs"
+            aria-label="Settings export JSON preview"
+          >
+            {JSON.stringify(importState.document, null, 2)}
+          </pre>
+          <div className="flex gap-2">
+            <Button onClick={downloadExport} disabled={!importState.roundTripValid} className="gap-2">
+              <Download className="h-4 w-4" />
+              Download validated export
+            </Button>
+            <Button onClick={cancelImport} variant="outline">Cancel</Button>
+          </div>
+        </CardContent>
+      </Card>
+    );
+  }
+
   // Diff preview state: show changes before saving
   if (importState.status === "diff_preview") {
     const diff = generatePolicyDiff(importState.activePolicy, importState.document.policy);
     const grouped = groupDiffChanges(diff);
-    const simulation = importState.simulation;
 
     return (
       <Card className="border-amber-500/40 bg-amber-500/5">
@@ -390,67 +359,6 @@ export function PolicyImportExport({
               </span>
             )}
           </div>
-
-          {/* Simulation preview */}
-          {simulation && (
-            <section className="border border-[hsl(var(--border))]/50 rounded-lg p-4 bg-[hsl(var(--muted))/0.3]">
-              <h3 className="text-xs font-semibold uppercase tracking-wider text-[hsl(var(--muted-foreground))] mb-3">
-                Payment decision preview (read-only)
-              </h3>
-              <p className="text-xs text-[hsl(var(--muted-foreground))] mb-3">
-                Evaluated {simulation.report.summary.total} seeded scenarios against the active policy
-                (v{simulation.policyVersion}) with audit sampling off.{" "}
-                <span className="font-semibold">{simulation.report.summary.changed}</span>
-                scenario(s) would change decision.
-              </p>
-
-              {simulation.changedByDecision.length === 0 ? (
-                <p className="text-xs text-[hsl(var(--muted-foreground))]">No payment decisions would change.</p>
-              ) : (
-                <div className="space-y-2">
-                  {simulation.changedByDecision.map((group) => (
-                    <div key={`${group.from}→${group.to}`} className="rounded border border-[hsl(var(--border))]/50 p-3">
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className="text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase">
-                          {group.from.replace("_", " ")}
-                        </span>
-                        <span className="text-[hsl(var(--accent-foreground))] bg-[hsl(var(--accent))/15] px-2 py-0.5 rounded text-[hsl(var(--accent-foreground))] text-xs font-semibold">
-                          →
-                        </span>
-                        <span className="text-xs font-medium text-[hsl(var(--muted-foreground))] uppercase">
-                          {group.to.replace("_", " ")}
-                        </span>
-                      </div>
-                      <ul className="space-y-1 text-xs">
-                        {group.cases.map((c) => (
-                          <li key={c.id} className="flex flex-col gap-1">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-[hsl(var(--muted-foreground))]">{c.label}</span>
-                              <span className="text-[hsl(var(--muted-foreground))] opacity-70">({c.source})</span>
-                            </div>
-                            <div className="ml-2 flex flex-col gap-0.5">
-                              <div className="flex gap-2">
-                                <span className="text-[hsl(var(--muted-foreground))] text-[10px]">Current rules:</span>
-                                <span className="font-mono text-[10px] text-[hsl(var(--foreground))]">
-                                  {c.currentRuleCodes.join(", ") || "none"}
-                                </span>
-                              </div>
-                              <div className="flex gap-2">
-                                <span className="text-[hsl(var(--muted-foreground))] text-[10px]">Proposed rules:</span>
-                                <span className="font-mono text-[10px] text-[hsl(var(--foreground))]">
-                                  {c.proposedRuleCodes.join(", ") || "none"}
-                                </span>
-                              </div>
-                            </div>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-          )}
 
           {/* Grouped changes */}
           <div className="space-y-4">
