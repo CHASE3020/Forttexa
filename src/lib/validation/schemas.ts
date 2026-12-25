@@ -69,19 +69,7 @@ export const agentActionSchema = z.object(agentActionShape);
  * Strict variant of the action schema used for untrusted model output: unknown
  * keys are rejected instead of silently stripped.
  */
-export const strictAgentActionSchema = z.strictObject(agentActionShape);
-
-export const scenarioFixtureCaseSchema = z.strictObject({
-  id: z.string().min(1).max(120),
-  title: z.string().min(1).max(200),
-  description: z.string().min(1).max(2000),
-  action: strictAgentActionSchema,
-  expectedDecision: z.enum(["APPROVE", "WARN", "REQUIRE_APPROVAL", "BLOCK"]),
-});
-
-export const scenarioFixtureSchema = z.strictObject({
-  cases: z.array(scenarioFixtureCaseSchema).min(1).max(100),
-});
+const strictAgentActionSchema = z.strictObject(agentActionShape);
 
 export const stellarPublicKeySchema = z
   .string()
@@ -108,7 +96,7 @@ export const decisionRequestSchema = z
       Boolean(
         data.scenarioId ||
         data.action ||
-        data.paymentQuoteInput
+        data.paymentQuoteInput,
       ),
     {
       message: "Either scenarioId, action, or paymentQuote must be provided.",
