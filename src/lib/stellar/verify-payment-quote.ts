@@ -393,14 +393,7 @@ export function verifyPaymentAgainstQuote(
 }
 
 /** Fields a signed-transaction verification can point at on failure. */
-export type SignedPaymentField =
-  | "amountStroops"
-  | "asset"
-  | "destination"
-  | "memo"
-  | "operations"
-  | "signedXdr"
-  | "requestTimestampMs";
+export type SignedPaymentField = PaymentQuoteField | "operations" | "signedXdr";
 
 export type VerifySignedPaymentQuoteResult =
   | { ok: true; quote: PaymentQuote; amountStroops: bigint }
