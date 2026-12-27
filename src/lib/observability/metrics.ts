@@ -1,4 +1,9 @@
 import { redactMetricText } from "@/lib/observability/redact";
+import {
+  getStorageMetricsSnapshot,
+  resetStorageMetrics,
+  STORAGE_LATENCY_BUCKET_LIMITS_MS,
+} from "@/lib/observability/storage-metrics";
 
 type MetricKey = `${string}:${string}`;
 
@@ -121,6 +126,9 @@ export const ALLOWED_METRIC_NAMES: ReadonlySet<string> = new Set<string>([
   "fortexa_decisions_denied_total",
   "fortexa_rate_limit_rejections_total",
   "fortexa_stellar_submit_failures_total",
+  "fortexa_storage_operations_total",
+  "fortexa_storage_operation_failures_total",
+  "fortexa_storage_operation_duration_ms_bucket",
 ]);
 
 /**
@@ -133,6 +141,9 @@ export const ALLOWED_LABEL_KEYS: ReadonlySet<string> = new Set<string>([
   "method",
   "outcome",
   "result",
+  "store",
+  "operation",
+  "le",
 ]);
 
 export function isAllowedMetricName(name: string): boolean {
@@ -350,68 +361,6 @@ export function getOpsCounters(): OpsCounters {
   };
 }
 
-/**
- * Minimum number of samples a route×method bucket must have before it is
- * eligible for the slow-route ranking. Prevents isolating a single slow
- * request from being mistaken for a systemic problem.
- */
-export const SLOW_ROUTE_MIN_SAMPLES = 5;
-
-/**
- * Maximum number of entries in the slow-route ranking. Bounded so the
- * operator UI never has to render an unbounded table.
- */
-export const SLOW_ROUTE_MAX_RANK = 10;
-
-/** One ranked entry in the slow-route summary. */
-export interface SlowRouteEntry {
-  route: string;
-  method: string;
-  p95DurationMs: number;
-  avgDurationMs: number;
-  totalCount: number;
-  rank: number;
-}
-
-/**
- * Derive a bounded ranking of slow routes by p95 duration from the existing
- * route and method buckets.
- *
- * - Only buckets with at least `SLOW_ROUTE_MIN_SAMPLES` samples are eligible,
- *   so an isolated slow request cannot dominate the ranking.
- * - Ranking is sorted by p95 descending, with deterministic tie ordering by
- *   route then method.
- * - The result is capped at `SLOW_ROUTE_MAX_RANK` entries.
- * - Empty or reset buckets produce an empty ranking.
- */
-export function getSlowRoutesRanking(routes: MetricsSnapshot["routes"]): SlowRouteEntry[] {
-  const eligible = routes.filter((r) => r.totalCount >= SLOW_ROUTE_MIN_SAMPLES);
-
-  const ranked = eligible
-    .sort((left, right) => {
-      // Primary: p95 descending
-      if (right.p95DurationMs !== left.p95DurationMs) {
-        return right.p95DurationMs - left.p95DurationMs;
-      }
-      // Tie-break: route ascending, then method ascending (deterministic).
-      if (left.route !== right.route) {
-        return left.route < right.route ? -1 : 1;
-      }
-      return left.method < right.method ? -1 : 1;
-    })
-    .slice(0, SLOW_ROUTE_MAX_RANK)
-    .map((r, index) => ({
-      route: r.route,
-      method: r.method,
-      p95DurationMs: r.p95DurationMs,
-      avgDurationMs: r.avgDurationMs,
-      totalCount: r.totalCount,
-      rank: index + 1,
-    }));
-
-  return ranked;
-}
-
 export type MetricsSnapshot = ReturnType<typeof getMetricsSnapshot>;
 
 export function getMetricsSnapshot(now?: number | Date | string | (() => number | Date | string)) {
@@ -463,8 +412,6 @@ export function getMetricsSnapshot(now?: number | Date | string | (() => number 
     { totalCount: 0, errorCount: 0 }
   );
 
-  const slowRoutes = getSlowRoutesRanking(byRoute);
-
   return {
     service: "fortexa",
     timestamp: new Date().toISOString(),
@@ -475,7 +422,7 @@ export function getMetricsSnapshot(now?: number | Date | string | (() => number 
     counters: getOpsCounters(),
     routes: byRoute,
     recent,
-    slowRoutes,
+    storage: getStorageMetricsSnapshot(),
   };
 }
 
@@ -533,6 +480,17 @@ export function toPrometheusText() {
     );
   }
 
+  push(renderHelpLine("fortexa_request_errors_total", "Total API errors by route/method"));
+  push(renderTypeLine("fortexa_request_errors_total", "counter"));
+  push(renderHelpLine("fortexa_request_duration_ms_p95", "P95 request duration in milliseconds"));
+  push(renderTypeLine("fortexa_request_duration_ms_p95", "gauge"));
+  for (const route of snapshot.routes) {
+    push(
+      renderMetricLine("fortexa_request_errors_total", { route: route.route, method: route.method }, route.errorCount),
+      renderMetricLine("fortexa_request_duration_ms_p95", { route: route.route, method: route.method }, route.p95DurationMs),
+    );
+  }
+
   // Rolled-up enforcement counters. These are always emitted (zero-initialised) so
   // alerting rules and Grafana panels stay valid on a freshly started process, and
   // so the scrape reports exactly the numbers the ops dashboard renders.
@@ -564,6 +522,34 @@ export function toPrometheusText() {
     push(renderMetricLine("fortexa_stellar_submit_results_total", { result }, count));
   }
 
+  lines.push("# HELP fortexa_storage_operations_total Total audited and policy storage operations");
+  lines.push("# TYPE fortexa_storage_operations_total counter");
+  lines.push("# HELP fortexa_storage_operation_failures_total Failed audited and policy storage operations");
+  lines.push("# TYPE fortexa_storage_operation_failures_total counter");
+  lines.push("# HELP fortexa_storage_operation_duration_ms_bucket Storage operation latency histogram");
+  lines.push("# TYPE fortexa_storage_operation_duration_ms_bucket histogram");
+
+  for (const { store, operations } of snapshot.storage.stores) {
+    for (const operation of ["read", "write"] as const) {
+      const aggregate = operations[operation];
+      push(
+        renderMetricLine("fortexa_storage_operations_total", { store, operation }, aggregate.sampleCount),
+        renderMetricLine("fortexa_storage_operation_failures_total", { store, operation }, aggregate.failureCount),
+      );
+
+      let cumulativeCount = 0;
+      aggregate.latencyBuckets.forEach((bucket, index) => {
+        cumulativeCount += bucket.count;
+        const limit = STORAGE_LATENCY_BUCKET_LIMITS_MS[index];
+        push(renderMetricLine(
+          "fortexa_storage_operation_duration_ms_bucket",
+          { store, operation, le: limit === undefined ? "+Inf" : String(limit) },
+          cumulativeCount,
+        ));
+      });
+    }
+  }
+
   return `${lines.join("\n")}\n`;
 }
 
@@ -590,6 +576,7 @@ export function resetMetrics() {
   decisionOutcomeCounts.clear();
   stellarSubmitResultCounts.clear();
   rateLimitRejections = 0;
+  resetStorageMetrics();
 }
 
 export function recordRateLimitRejection() {

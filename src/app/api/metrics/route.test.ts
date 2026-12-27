@@ -8,6 +8,7 @@ import {
   recordRateLimitRejection,
   recordStellarSubmitResult,
   resetMetrics,
+  type MetricsSnapshot,
 } from "@/lib/observability/metrics";
 import { GET } from "@/app/api/metrics/route";
 import type { MetricsSnapshot } from "@/lib/observability/metrics";
