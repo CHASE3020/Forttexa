@@ -11,7 +11,6 @@ import {
   type MetricsSnapshot,
 } from "@/lib/observability/metrics";
 import { GET } from "@/app/api/metrics/route";
-import type { MetricsSnapshot } from "@/lib/observability/metrics";
 
 function operatorCookie() {
   process.env.FORTEXA_AUTH_SECRET = "metrics-test-secret";

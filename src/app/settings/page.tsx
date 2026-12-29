@@ -9,7 +9,6 @@ import { TabNav, type TabItem } from "@/components/ui/tab-nav";
 import { WalletStatusCard } from "@/components/wallet-status-card";
 import { AUTH_COOKIE_KEY, verifySessionToken } from "@/lib/auth/session";
 import { getMetricsSnapshot } from "@/lib/observability/metrics";
-import { getStellarNetworkFingerprint, resolveStellarNetworkConfig } from "@/lib/stellar/network-config";
 import { listAuditEntries } from "@/lib/storage/audit-store";
 import {
   getStellarHorizonUrl,
@@ -46,7 +45,6 @@ export default async function SettingsPage({
 
   // Ops dashboard loader: read the in-process metrics snapshot directly so the
   // screen renders the same counters the `/api/metrics` scrape exports.
-  const network = resolveStellarNetworkConfig();
   const horizonUrl = network.ok ? network.horizonUrl : getStellarHorizonUrl();
   const networkPassphrase = network.ok ? network.networkPassphrase : getStellarNetworkPassphrase();
 

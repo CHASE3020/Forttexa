@@ -63,12 +63,16 @@ describe("Policy import stale detection", () => {
 
       expect(groups.length).toBe(2);
 
-      const approveToBlock = groups.find((g) => g.from === "APPROVE" && g.to === "BLOCK");
+      const approveToBlock = groups.find(
+        (g: { from: string; to: string; cases: unknown[] }) =>
+          g.from === "APPROVE" && g.to === "BLOCK",
+      );
       expect(approveToBlock).toBeDefined();
       expect(approveToBlock!.cases.length).toBe(2);
 
       const warnToRequireApproval = groups.find(
-        (g) => g.from === "WARN" && g.to === "REQUIRE_APPROVAL",
+        (g: { from: string; to: string; cases: unknown[] }) =>
+          g.from === "WARN" && g.to === "REQUIRE_APPROVAL",
       );
       expect(warnToRequireApproval).toBeDefined();
       expect(warnToRequireApproval!.cases.length).toBe(1);

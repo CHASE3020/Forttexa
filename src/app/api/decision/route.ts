@@ -16,7 +16,7 @@ import { readinessBlockResponse } from "@/lib/readiness/guard";
 import { recordDecisionOutcome } from "@/lib/observability/metrics";
 import { redactSensitiveFields } from "@/lib/observability/redact";
 import { demoScenarios } from "@/lib/scenarios/seed";
-import { rateLimitHeaders } from "@/lib/security/rate-limit";
+import { rateLimitHeaders, type RateLimitResult } from "@/lib/security/rate-limit";
 import {
   appendAuditEntry,
   consumeUsage,
@@ -25,7 +25,8 @@ import {
 import { getUserWallet } from "@/lib/storage/user-wallet-store";
 import { getPolicyConfig } from "@/lib/storage/policy-store";
 import { buildPaymentQuoteFromDecision } from "@/lib/stellar/verify-payment-quote";
-import type { AuditEntry } from "@/lib/types/domain";
+import type { AuditEntry, StellarNetworkId } from "@/lib/types/domain";
+import type { PaymentComparison } from "@/lib/decision/engine";
 import { decisionRequestSchema } from "@/lib/validation/schemas";
 
 function enforceRequestGate(
@@ -37,8 +38,8 @@ function enforceRequestGate(
     destination?: string;
     actionDomain?: string;
   },
-): { ok: boolean; error?: string; code?: string; rate?: { remaining: number } } {
-  return { ok: true, rate: { remaining: opts.limit } };
+): { ok: boolean; error?: string; code?: string; rate?: RateLimitResult } {
+  return { ok: true, rate: { ok: true, limit: opts.limit, remaining: opts.limit, retryAfterSeconds: 0, resetAt: 0 } };
 }
 
 function gateErrorHeaders(gate: { ok: boolean; error?: string; code?: string }): Record<string, string> {
@@ -51,10 +52,10 @@ function buildPaymentComparisonFromQuoteInput(input: {
   network?: string;
   asset?: string;
   amountXLM: number;
-}): { destination: string; amountXLM: string; asset: string; memo: string; network: string } {
+}): PaymentComparison {
   return {
     destination: input.destination,
-    amountXLM: input.amountXLM.toString(),
+    amount: input.amountXLM,
     asset: input.asset ?? "native",
     memo: input.memo ?? "",
     network: input.network ?? "testnet",
@@ -139,7 +140,7 @@ export async function POST(request: NextRequest) {
           error: "Invalid decision request body.",
           details: parsedBody.error.flatten(),
         },
-        headers: rateLimitHeaders(rate),
+        headers: rateLimitHeaders(rate!),
       });
     }
 
@@ -159,7 +160,7 @@ export async function POST(request: NextRequest) {
         startedAtMs,
         status: 400,
         body: { error: "No action provided." },
-        headers: rateLimitHeaders(rate),
+        headers: rateLimitHeaders(rate!),
       });
     }
 
@@ -217,7 +218,7 @@ export async function POST(request: NextRequest) {
                 amountXLM: action.amountXLM,
                 memo: (body.paymentQuote || body.paymentQuoteInput)!.memo,
                 actionId: action.id,
-                network: (body.paymentQuote || body.paymentQuoteInput)!.network,
+                network: (body.paymentQuote || body.paymentQuoteInput)!.network as StellarNetworkId,
               });
               const amountStroops = decisionAmountStroops(action.amountXLM);
               return amountStroops ? { ...quote, amountStroops } : quote;
@@ -253,7 +254,7 @@ export async function POST(request: NextRequest) {
         usage: latestUsage,
         userId,
       },
-      headers: rateLimitHeaders(rate),
+      headers: rateLimitHeaders(rate!),
       // A decision response is per-user and must never be cached.
       noStore: true,
     });
@@ -278,7 +279,7 @@ export async function POST(request: NextRequest) {
             ? error.message
             : "Unexpected decision failure.",
       },
-      headers: rateLimitHeaders(rate),
+      headers: rateLimitHeaders(rate!),
     });
   }
 }

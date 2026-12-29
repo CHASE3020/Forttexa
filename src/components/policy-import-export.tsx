@@ -24,6 +24,37 @@ import {
   type PortableSettingsExport,
 } from "@/lib/settings/save-safety";
 
+interface SimulationPreview {
+  policyVersion: number;
+  report: {
+    cases: Array<{
+      id: string;
+      label: string;
+      source: string;
+      current: { decision: string; triggeredPolicies: Array<{ code: string }> };
+      proposed: { decision: string; triggeredPolicies: Array<{ code: string }> };
+      changed: boolean;
+    }>;
+    summary: {
+      total: number;
+      changed: number;
+      currentCounts: Record<string, number>;
+      proposedCounts: Record<string, number>;
+    };
+  };
+  changedByDecision: Array<{
+    from: string;
+    to: string;
+    cases: Array<{
+      id: string;
+      label: string;
+      source: string;
+      currentRuleCodes: string[];
+      proposedRuleCodes: string[];
+    }>;
+  }>;
+}
+
 interface PolicyImportExportProps {
   currentPolicy: PolicyConfig | null;
   currentVersion: number | null;
@@ -536,4 +567,43 @@ function formatChange(change: ReturnType<typeof generatePolicyDiff>["changes"][0
     case "unchanged":
       return `${path}: no change`;
   }
+}
+
+/** Exported for testing: stable identity for an imported file. */
+export function computeFileIdentity(content: string): string {
+  let hash = 0;
+  for (let i = 0; i < content.length; i++) {
+    const char = content.charCodeAt(i);
+    hash = (hash << 5) - hash + char;
+    hash |= 0;
+  }
+  return String(hash);
+}
+
+/** Exported for testing: group simulation cases by decision transition. */
+export function groupByDecisionChange(cases: SimulationPreview["report"]["cases"]): SimulationPreview["changedByDecision"] {
+  const grouped = new Map<string, SimulationPreview["changedByDecision"][number]>();
+
+  for (const c of cases) {
+    if (!c.changed) continue;
+    const key = `${c.current.decision}→${c.proposed.decision}`;
+    let group = grouped.get(key);
+    if (!group) {
+      group = {
+        from: c.current.decision,
+        to: c.proposed.decision,
+        cases: [],
+      };
+      grouped.set(key, group);
+    }
+    group.cases.push({
+      id: c.id,
+      label: c.label,
+      source: c.source,
+      currentRuleCodes: c.current.triggeredPolicies.map((p) => p.code),
+      proposedRuleCodes: c.proposed.triggeredPolicies.map((p) => p.code),
+    });
+  }
+
+  return Array.from(grouped.values());
 }
