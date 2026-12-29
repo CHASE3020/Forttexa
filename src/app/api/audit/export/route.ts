@@ -8,6 +8,7 @@ import { getRequestLogContext, logError, logInfo, logWarn } from "@/lib/observab
 import { listAllAuditEntriesByUser, listAuditEntries, validateAuditFilter } from "@/lib/storage/audit-store";
 import { toCsv } from "@/utils/csv.utils";
 import type { CsvRow } from "@/utils/csv.utils";
+import type { AuditEntry } from "@/lib/types/domain";
 import type { AuditFilter } from "@/lib/storage/audit-store";
 import { redactAuditExportEntriesByUser, redactAuditExportPayload } from "@/lib/audit/redact";
 import { AuditChainError, verifyAuditChain } from "@/lib/audit/hash-chain";
@@ -167,7 +168,7 @@ export async function GET(request: NextRequest) {
       }
 
       logInfo("Audit export success (all/csv)", { ...context, userId: auth.session.userId });
-      return new NextResponse(toCsv(redactAuditExportPayload(rows) as any), {
+      return new NextResponse(toCsv(rows), {
         status: 200,
         headers: {
           "Content-Type": "text/csv; charset=utf-8",
@@ -202,7 +203,7 @@ export async function GET(request: NextRequest) {
         body: {
           scope: "mine",
           userId: auth.session.userId,
-          entries: redactAuditExportPayload(mine),
+          entries: (redactAuditExportPayload({ entries: mine }).entries as AuditEntry[] | undefined),
           chainBoundary: verified.boundaries,
         },
       });

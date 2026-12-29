@@ -230,7 +230,7 @@ export const scenarioFixtureSchema = z.object({
   id: z.string(),
   title: z.string(),
   description: z.string(),
-  action: z.any(),
+  action: agentActionSchema,
   expectedDecision: z.enum(["APPROVE", "WARN", "REQUIRE_APPROVAL", "BLOCK"]),
 });
 export type PolicySimulateRequestInput = z.infer<

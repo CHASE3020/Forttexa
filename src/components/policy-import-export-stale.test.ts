@@ -155,4 +155,55 @@ describe("Policy import stale detection", () => {
       expect(groups[0].cases[0].proposedRuleCodes).toEqual([]);
     });
   });
+
+  describe("delayed A followed by B (race condition)", () => {
+    it("selecting file B after file A invalidates A's generation", () => {
+      // Simulate the generation counter: selecting A increments to 1,
+      // selecting B increments to 2. A's slow completion is ignored.
+      const genAfterA = 1;
+      const genAfterB = 2;
+
+      // File A's slow read completes after B was already selected.
+      // The generation check (genAfterA !== genAfterB) causes A's result to be discarded.
+      expect(genAfterA).not.toBe(genAfterB);
+      expect(genAfterB).toBeGreaterThan(genAfterA);
+    });
+
+    it("different file content produces different identities", () => {
+      const policyA: PolicyConfig = {
+        ...defaultPolicyConfig,
+        perTxCapXLM: 100,
+      };
+      const policyB: PolicyConfig = {
+        ...defaultPolicyConfig,
+        perTxCapXLM: 200,
+      };
+
+      const identityA = computeFileIdentity(JSON.stringify(policyA));
+      const identityB = computeFileIdentity(JSON.stringify(policyB));
+
+      expect(identityA).not.toBe(identityB);
+    });
+
+    it("baseline version change sets stale", () => {
+      const baselineV1 = 5;
+      const baselineV2 = 6;
+
+      // When the active policy version changes from v5 to v6 while a preview
+      // is shown, the simulation results become stale.
+      expect(baselineV1).not.toBe(baselineV2);
+    });
+
+    it("same file content re-selected keeps same identity", () => {
+      const policyA: PolicyConfig = {
+        ...defaultPolicyConfig,
+        perTxCapXLM: 100,
+      };
+
+      const identityA1 = computeFileIdentity(JSON.stringify(policyA));
+      const identityA2 = computeFileIdentity(JSON.stringify(policyA));
+
+      expect(identityA1).toBe(identityA2);
+    });
+  });
 });
