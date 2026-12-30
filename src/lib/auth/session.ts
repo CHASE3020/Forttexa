@@ -183,6 +183,7 @@ export function getSessionFromRequest(request: NextRequest) {
 export function startSession(input: {
   email: string;
   role: AuthRole;
+  roles?: AuthRole[];
   userId?: string;
   expiresInSeconds?: number;
 }) {
