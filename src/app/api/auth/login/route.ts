@@ -165,9 +165,7 @@ export async function POST(request: NextRequest) {
     const session = startSession({
       email: `wallet:${normalizedWallet}`,
       role,
-      roles,
       userId,
-      publicKey: normalizedWallet,
     });
 
     const response = respond(request, {

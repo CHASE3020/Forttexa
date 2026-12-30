@@ -8,7 +8,8 @@ import { readinessBlockResponse } from "@/lib/readiness/guard";
 import { consumeRateLimit, rateLimitHeaders } from "@/lib/security/rate-limit";
 import { securityHeadersForRequest } from "@/lib/security/headers";
 import { buildUnsignedPaymentTransaction } from "@/lib/stellar/client";
-import { verifyPaymentAgainstQuote } from "@/lib/stellar/verify-payment-quote";
+import { verifyPaymentAgainstQuote, getQuoteExpiresAt } from "@/lib/stellar/verify-payment-quote";
+import { createBuildAuthorization, getTransactionHash } from "@/lib/stellar/payment-build-authorization";
 import { paymentExceedsPerTxCap } from "@/lib/policy/engine";
 import { getAuditEntryById } from "@/lib/storage/audit-store";
 import { getPolicyConfig } from "@/lib/storage/policy-store";
@@ -37,14 +38,14 @@ export async function POST(request: NextRequest) {
     destination: gateDestination,
   });
 
+  const rate = gate.rate!;
+
   if (!gate.ok) {
     return NextResponse.json(
       { error: "Rate limit exceeded for payment build endpoint." },
       { status: 429, headers: { ...rateLimitHeaders(rate), ...securityHeadersForRequest(request) } },
     );
   }
-
-  const rate = gate.rate;
 
   try {
     const auth = requireAuth(request, { allowedRoles: ["signer"] });

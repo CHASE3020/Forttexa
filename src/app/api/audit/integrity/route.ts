@@ -128,8 +128,8 @@ export async function GET(request: NextRequest) {
       legacyEntries += result.legacyCount;
       if (!result.valid && !firstBroken) {
         firstBroken = {
-          entryId: result.entryId ?? null,
-          reason: result.reason,
+          entryId: result.entryId ?? "",
+          reason: result.reason ?? "",
         };
       }
     }
