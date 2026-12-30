@@ -6,7 +6,6 @@ import { runWithDatabase } from "@/lib/storage/db";
 import { getFortexaStoreDir, getFortexaStorePath } from "@/lib/storage/paths";
 import type { PolicyConfig } from "@/lib/types/domain";
 import { measureStorageOperation } from "@/lib/observability/storage-metrics";
-import { parseStoredPolicy } from "@/lib/policy/migrations";
 
 const storePath = getFortexaStorePath("policy.json");
 const historyPath = getFortexaStorePath("policy-history.json");

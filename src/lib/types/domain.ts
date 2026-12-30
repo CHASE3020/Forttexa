@@ -125,8 +125,6 @@ export interface PaymentQuote {
   amountXLM: string;
   /** Exact payment amount in stroops, derived from amountXLM. */
   amountStroops?: string;
-  /** Absolute expiry set when the decision quote was created. */
-  expiresAt?: string;
   asset: StellarAssetId;
   memo: string;
   network: StellarNetworkId;
