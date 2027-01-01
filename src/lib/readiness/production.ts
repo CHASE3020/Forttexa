@@ -149,10 +149,7 @@ export function checkProductionReadiness(
 
   if (horizonUrl && !hasEmbeddedCredentials(horizonUrl)) {
     const inferredNetwork = inferStellarNetworkFromHorizonUrl(
-      getStellarHorizonUrl({
-        ...env,
-        STELLAR_HORIZON_URL: horizonUrl,
-      } as NodeJS.ProcessEnv)
+      getStellarHorizonUrl({ ...env, STELLAR_HORIZON_URL: horizonUrl } as unknown as NodeJS.ProcessEnv)
     );
 
     if (inferredNetwork === "testnet") {

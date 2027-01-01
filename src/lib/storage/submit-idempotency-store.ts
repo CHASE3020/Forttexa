@@ -461,7 +461,7 @@ export async function getIdempotencyRecord(
   );
 
   if (db.available) {
-    return db.value;
+    return db.value as unknown as SubmitIdempotencyRecord | null;
   }
 
   const store = await withStoreLock(readStore);
@@ -494,7 +494,7 @@ export async function getAllIdempotencyRecords(): Promise<SubmitIdempotencyRecor
   });
 
   if (db.available) {
-    return db.value;
+    return db.value as unknown as SubmitIdempotencyRecord[];
   }
 
   const store = await readStore();
@@ -751,7 +751,7 @@ export async function completeIdempotentSubmit(
   });
 
   if (db.available) {
-    return db.value;
+    return db.value as unknown as SubmitIdempotencyRecord;
   }
 
   return withStoreLock(async () => {
@@ -809,7 +809,7 @@ export async function abortIdempotentSubmit(
   });
 
   if (db.available) {
-    return db.value;
+    return db.value as unknown as boolean;
   }
 
   return withStoreLock(async () => {
@@ -883,7 +883,7 @@ export async function cleanupOldIdempotencyRecords(
   });
 
   if (db.available) {
-    return db.value;
+    return db.value as unknown as number;
   }
 
   return withStoreLock(async () => {

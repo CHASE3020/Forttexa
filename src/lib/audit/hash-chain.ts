@@ -92,16 +92,16 @@ export function computeEntryHash(
  * @param rows Array of audit rows to verify
  * @returns verification result
  */
-export function verifyHashChain(rows: Array<{ hash: string; previousHash: string }>): ChainVerificationResult {
-  if (rows.length === 0) {
+export function verifyHashChain(entries: Array<{ hash: string; previousHash: string }>): ChainVerificationResult {
+  if (entries.length === 0) {
     return { valid: true, checkedCount: 0, legacyCount: 0, firstBrokenEntryId: null, entryId: null, index: null, reason: null };
   }
 
-  for (let i = 1; i < rows.length; i++) {
-    const current = rows[i];
-    const previous = rows[i - 1];
+  for (let i = 1; i < entries.length; i++) {
+    const current = entries[i];
+    const previous = entries[i - 1];
 
-    if (current.previousHash !== previous.hash) {
+    if (current.hash !== previous.hash) {
       return {
         valid: false,
         checkedCount: i,
@@ -116,7 +116,7 @@ export function verifyHashChain(rows: Array<{ hash: string; previousHash: string
 
   return {
     valid: true,
-    checkedCount: rows.length,
+    checkedCount: entries.length,
     legacyCount: 0,
     firstBrokenEntryId: null,
     entryId: null,

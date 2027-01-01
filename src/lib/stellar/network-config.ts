@@ -67,6 +67,7 @@ export type StellarNetworkConfig =
       ok: false;
       error: string;
     };
+export type NetworkConfig = StellarNetworkConfig;
 
 /**
  * Alias for resolveStellarNetworkConfig, kept for backward compatibility.

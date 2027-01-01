@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { TransactionBuilder, type Operation } from "@stellar/stellar-sdk";
+import { TransactionBuilder, type Transaction, type Operation } from "@stellar/stellar-sdk";
 
 import { requireAuth } from "@/lib/auth/require-auth";
 import { isLoginAuthorizationPayload } from "@/lib/auth/wallet-challenge";
@@ -21,7 +21,6 @@ import { assertStellarNetworkConfig } from "@/lib/stellar/network-config";
 import { validateDecisionReceipt } from "@/lib/stellar/verify-payment-quote";
 import {
   abortIdempotentSubmit,
-  beginIdempotentSubmit,
   completeIdempotentSubmit,
   getIdempotencyInFlightWaitMs,
   hashCanonicalPaymentBody,
@@ -52,13 +51,17 @@ type HorizonErrorContext = {
  */
 function extractSignedXdrDestination(
   signedXdr: string | undefined,
-): SignedXdrDestinationResult {
+): { ok: true; destination: string } | { ok: false; reason: string } {
   if (!signedXdr) {
     return { ok: false, reason: "malformed" };
   }
 
   try {
-    return decodeSignedXdrDestination(signedXdr);
+    const result = decodeSignedXdrSourceAccount(signedXdr);
+    if (result.ok) {
+      return { ok: true, destination: result.sourceAccount };
+    }
+    return { ok: false, reason: result.reason };
   } catch {
     return { ok: false, reason: "malformed" };
   }
@@ -152,7 +155,7 @@ function verifySignedXdrMatchesDecisionReceipt(
     destination: paymentOp.destination?.trim().toUpperCase(),
     amountXLM: String(paymentOp.amount ?? "0"),
     asset: "native",
-    memo: decoded.memo?.type === "text" ? String(decoded.memo.value ?? "") : "",
+    memo: (decoded as Transaction).memo?.type === "text" ? String((decoded as Transaction).memo.value ?? "") : "",
     network,
   };
 
@@ -207,11 +210,11 @@ function verifySignedXdrMatchesDecisionReceipt(
     };
   }
 
-  const expectedHash = validation.normalized.receiptHash;
+  const expectedHash = (validation.normalized as { receiptHash?: string }).receiptHash;
   if (
     expectedHash &&
-    receipt.receiptHash &&
-    expectedHash !== receipt.receiptHash
+    (receipt as { receiptHash?: string }).receiptHash &&
+    expectedHash !== (receipt as { receiptHash?: string }).receiptHash
   ) {
     return {
       ok: false,

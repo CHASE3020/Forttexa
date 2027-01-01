@@ -1,3 +1,4 @@
 declare module './check-env-duplicates.mjs' {
-  export default function checkEnvDuplicates(): void;
+  export function findDuplicateEnvKeys(): string[];
+  export function formatDuplicateReport(keys: string[]): string;
 }

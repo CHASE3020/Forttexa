@@ -227,11 +227,15 @@ export type DecisionRequestInput = z.infer<typeof decisionRequestSchema>;
 export type AgentPlanRequestInput = z.infer<typeof agentPlanRequestSchema>;
 
 export const scenarioFixtureSchema = z.object({
-  id: z.string(),
-  title: z.string(),
-  description: z.string(),
-  action: agentActionSchema,
-  expectedDecision: z.enum(["APPROVE", "WARN", "REQUIRE_APPROVAL", "BLOCK"]),
+  cases: z.array(
+    z.object({
+      id: z.string(),
+      title: z.string(),
+      description: z.string(),
+      action: agentActionSchema,
+      expectedDecision: z.enum(["APPROVE", "WARN", "REQUIRE_APPROVAL", "BLOCK"]),
+    }),
+  ),
 });
 export type PolicySimulateRequestInput = z.infer<
   typeof policySimulateRequestSchema

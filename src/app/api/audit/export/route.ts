@@ -109,7 +109,10 @@ export async function GET(request: NextRequest) {
     }
 
     if (exportAll) {
-      const all = await listAllAuditEntriesByUser(filter);
+      const all = (await listAllAuditEntriesByUser(filter)) as Record<
+        string,
+        AuditEntry[]
+      >;
 
       // Verify every user's chain before any encoder runs. The verifier enforces
       // the shared row cap and both formats abort together on a broken chain.
@@ -203,7 +206,7 @@ export async function GET(request: NextRequest) {
         body: {
           scope: "mine",
           userId: auth.session.userId,
-          entries: (redactAuditExportPayload({ entries: mine }).entries as AuditEntry[] | undefined),
+          entries: (redactAuditExportPayload({ entries: mine }).entries ?? []),
           chainBoundary: verified.boundaries,
         },
       });

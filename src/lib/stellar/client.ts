@@ -103,7 +103,7 @@ export function decodeSignedXdrSourceAccount(signedXdr: string): SignedXdrSource
           ? undefined
           : typeof memoValue === "string"
             ? memoValue
-            : memoValue.toString("utf8"),
+            : (memoValue as Buffer).toString("utf8"),
       }
     : null;
 

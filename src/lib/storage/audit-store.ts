@@ -125,12 +125,7 @@ export function verifyAndRedactExport(
     a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0,
   );
 
-  const isValid = verifyHashChain(
-    ordered.map((entry) => ({
-      hash: entry.entryHash ?? "",
-      previousHash: entry.previousHash ?? GENESIS_HASH,
-    })),
-  );
+  const isValid = verifyHashChain(ordered.map((e) => ({ hash: e.entryHash ?? "", previousHash: e.previousHash ?? "" })));
   if (!isValid) {
     return {
       ok: false,

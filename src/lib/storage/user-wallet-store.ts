@@ -156,6 +156,32 @@ export async function getUserWallet(userId: string): Promise<UserWallet | { expi
   return userWallet;
 }
 
+export async function findUserWalletByPublicKey(publicKey: string): Promise<{ userId: string; publicKey: string } | null> {
+  const db = await runWithDatabase("findUserWalletByPublicKey", async (pool) => {
+    const result = await pool.query<{ user_id: string; public_key: string }>(
+      `SELECT user_id, public_key FROM fortexa_wallets WHERE public_key = $1 LIMIT 1`,
+      [publicKey]
+    );
+    const row = result.rows[0];
+    if (!row) return null;
+    return { userId: row.user_id, publicKey: row.public_key };
+  });
+  if (db.available) return db.value;
+
+  const store = await readStore();
+  for (const [userId, wallet] of Object.entries(store.wallets)) {
+    if (wallet && typeof wallet === "object" && "publicKey" in wallet && wallet.publicKey === publicKey) {
+      return { userId, publicKey: wallet.publicKey };
+    }
+  }
+  return null;
+}
+
+export async function isUserWalletRevoked(userId: string): Promise<boolean> {
+  const wallet = await getUserWallet(userId);
+  return !wallet || "expired" in wallet;
+}
+
 export async function upsertUserWallet(
   userId: string,
   payload: {
@@ -243,7 +269,7 @@ export async function upsertUserWallet(
     const store = await readStore();
     const now = new Date().toISOString();
     const current = store.wallets[userId] as UserWallet | undefined;
-    const currentIsActive = Boolean(current) && (!current.expiresAt || new Date(current.expiresAt).getTime() >= Date.now());
+    const currentIsActive = Boolean(current) && (!current?.expiresAt || new Date(current!.expiresAt).getTime() >= Date.now());
     const owner = Object.values(store.wallets).find((wallet) => {
       if (!wallet || typeof wallet !== "object" || !("publicKey" in wallet)) return false;
       const candidate = wallet as UserWallet;
@@ -254,7 +280,7 @@ export async function upsertUserWallet(
       throw new WalletAlreadyBoundError();
     }
 
-    const createdAt = currentIsActive ? current.createdAt : now;
+    const createdAt = currentIsActive && current ? current.createdAt : now;
     const expiresAt = payload.expiresAt ?? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const next: UserWallet = {
       userId,
